@@ -1,0 +1,541 @@
+.container {
+    padding: 0 20px 24px;
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 16px;
+}
+
+.header h2 {
+    color: #27384a;
+    font-size: 22px;
+    margin-bottom: 4px;
+}
+
+.header p {
+    color: #6a7f95;
+    font-size: 13px;
+}
+
+.statusNotStarted {
+    background: #f4b183;
+}
+
+.statusScheduled {
+    background: #ffe066;
+}
+
+.statusDoneNotPaid {
+    background: #8fd19e;
+}
+
+.statusDonePaid {
+    background: #8cbce8;
+}
+
+.statusCancelled {
+    background: #f0a0a0;
+}
+
+.controls {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.searchInput {
+    height: 34px;
+    min-width: 150px;
+    padding: 0 10px;
+    border: 1px solid #c4ced9;
+    border-radius: 6px;
+    font: inherit;
+    background: #fff;
+    color: #2d3f53;
+}
+
+.refreshAllLabel {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 34px;
+    color: #4d647c;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.refreshAllLabel input {
+    margin: 0;
+    accent-color: #3f83c1;
+}
+
+.controls button {
+    height: 34px;
+    padding: 0 14px;
+    border: 1px solid #2f6fa9;
+    border-radius: 6px;
+    background: #3f83c1;
+    color: #fff;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.controls button:disabled {
+    cursor: wait;
+    opacity: 0.7;
+}
+
+.controls .clearButton {
+    border-color: #c4ced9;
+    background: #f4f8fc;
+    color: #3c5269;
+}
+
+.controls .clearButton:hover {
+    background: #eaf2fa;
+}
+
+.controls .refreshButton {
+    border-color: #9aafc3;
+    background: #f4f8fc;
+    color: #3c5269;
+}
+
+.controls .refreshButton:hover {
+    background: #eaf2fa;
+}
+
+.controls .cancelButton {
+    border-color: #d99090;
+    background: #fff1f1;
+    color: #8c3131;
+}
+
+.controls .cancelButton:hover {
+    background: #ffe2e2;
+}
+
+.fetchConfirmationDialog {
+    position: fixed;
+    inset: 0;
+    height: fit-content;
+    margin: auto;
+    width: min(420px, calc(100vw - 32px));
+    padding: 20px;
+    border: 1px solid #bac8d6;
+    border-radius: 8px;
+    color: #2d3f53;
+    box-shadow: 0 8px 28px rgb(25 44 64 / 25%);
+}
+
+.fetchConfirmationDialog::backdrop {
+    background: rgb(24 39 55 / 45%);
+}
+
+.fetchConfirmationDialog h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.confirmationActions {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 20px;
+}
+
+.confirmationActions button {
+    height: 34px;
+    padding: 0 14px;
+    border: 1px solid #2f6fa9;
+    border-radius: 6px;
+    background: #3f83c1;
+    color: #fff;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.confirmationActions .refreshButton {
+    border-color: #9aafc3;
+    background: #f4f8fc;
+    color: #3c5269;
+}
+
+.tableWrapper {
+    width: 100%;
+    overflow: auto;
+    border: 1px solid #d9e1ea;
+    border-radius: 6px;
+}
+
+.table {
+    width: 100%;
+    min-width: 1100px;
+    border-collapse: separate;
+    border-spacing: 0;
+    color: #2d3f53;
+    font-size: 13px;
+}
+
+.table th,
+.table td {
+    padding: 10px 12px;
+    border-right: 1px solid #e1e7ee;
+    border-bottom: 1px solid #e1e7ee;
+    text-align: left;
+    vertical-align: top;
+    white-space: nowrap;
+}
+
+.table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #f1f5f9;
+    color: #3c5269;
+    font-weight: 700;
+    min-width: 140px;
+    vertical-align: top;
+}
+
+.sortButton {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+.sortButton:hover {
+    color: #1d5f98;
+}
+
+.sortButton:focus-visible,
+.columnFilter:focus-visible,
+.multiSelectTrigger:focus-visible,
+.dateRangeFilter input:focus-visible,
+.amountRangeFilter input:focus-visible {
+    outline: 2px solid #3f83c1;
+    outline-offset: 2px;
+}
+
+.columnFilter {
+    display: block;
+    width: 100%;
+    min-width: 100px;
+    height: 30px;
+    margin-top: 7px;
+    padding: 0 6px;
+    border: 1px solid #c4ced9;
+    border-radius: 4px;
+    background: #fff;
+    color: #3c5269;
+    font-size: 12px;
+}
+
+.multiSelectFilter {
+    position: relative;
+    margin-top: 7px;
+    font-size: 12px;
+    font-weight: 400;
+}
+
+.multiSelectTrigger {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    padding: 6px 8px;
+    border: 1px solid #c4ced9;
+    border-radius: 4px;
+    background: #fff;
+    cursor: pointer;
+    text-overflow: ellipsis;
+    text-align: left;
+    font: inherit;
+}
+
+.multiSelectTrigger::after {
+    float: right;
+    margin-left: 6px;
+    content: '▾';
+}
+
+.multiSelectOptions {
+    position: fixed;
+    top: anchor(bottom);
+    left: anchor(left);
+    z-index: 5;
+    display: grid;
+    min-width: 180px;
+    max-height: 220px;
+    overflow: auto;
+    padding: 5px 0;
+    border: 1px solid #bac8d6;
+    border-radius: 5px;
+    background: #fff;
+    box-shadow: 0 4px 14px rgb(25 44 64 / 20%);
+    margin: 4px 0 0;
+}
+
+.multiSelectOptions:not(:popover-open) {
+    display: none;
+}
+
+.multiSelectOptions label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 9px;
+    cursor: pointer;
+    font-weight: 400;
+    white-space: nowrap;
+}
+
+.multiSelectOptions label:hover {
+    background: #edf5fc;
+}
+
+.multiSelectOptions input {
+    margin: 0;
+}
+
+.dateRangeFilter,
+.amountRangeFilter {
+    display: grid;
+    gap: 5px;
+    margin-top: 7px;
+}
+
+.dateRangeFilter label,
+.amountRangeFilter label {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    align-items: center;
+    gap: 4px;
+    color: #4d647c;
+    font-size: 11px;
+    font-weight: 400;
+}
+
+.dateRangeFilter input,
+.amountRangeFilter input {
+    width: 100%;
+    min-width: 0;
+    height: 28px;
+    padding: 0 4px;
+    border: 1px solid #c4ced9;
+    border-radius: 4px;
+    background: #fff;
+    color: #3c5269;
+    font: inherit;
+}
+
+.table th:has(.multiSelectOptions:popover-open) {
+    z-index: 4;
+}
+
+.table tbody tr:nth-child(even) {
+    background: #fafbfd;
+}
+
+.table tbody tr:hover {
+    background: #edf5fc;
+}
+
+.table tbody tr.jobRow td {
+    background: hsl(var(--region-hue), var(--region-saturation), 84%);
+}
+
+.table tbody tr.jobRow:hover td {
+    background: hsl(var(--region-hue), var(--region-saturation), 80%);
+}
+
+.table tbody tr.jobRow td:first-child {
+    border-left: 5px solid hsl(var(--region-hue), var(--region-saturation), 84%);
+}
+
+.table tbody tr.statusNotStarted td:first-child {
+    border-left-color: #e99e6e;
+}
+
+.table tbody tr.statusScheduled td:first-child {
+    border-left-color: #e6ca55;
+}
+
+.table tbody tr.statusDoneNotPaid td:first-child {
+    border-left-color: #78bd88;
+}
+
+.table tbody tr.statusDonePaid td:first-child {
+    border-left-color: #76a7d4;
+}
+
+.table tbody tr.statusCancelled td:first-child {
+    border-left-color: #df8888;
+}
+
+.table tbody tr.statusUncolored td:first-child {
+    border-left-color: #e0e3e7;
+}
+
+.table tbody tr.jobRow td.statusNotStarted {
+    background: #f4b183;
+}
+
+.table tbody tr.jobRow td.statusScheduled {
+    background: #ffe066;
+}
+
+.table tbody tr.jobRow td.statusDoneNotPaid {
+    background: #8fd19e;
+}
+
+.table tbody tr.jobRow td.statusDonePaid {
+    background: #8cbce8;
+}
+
+.table tbody tr.jobRow td.statusCancelled {
+    background: #f0a0a0;
+}
+
+.table tbody tr.jobRow td.uncoloredStatus {
+    background: #fff;
+}
+
+.table tbody tr.jobRow:hover td.statusNotStarted {
+    background: #eb9858;
+}
+
+.table tbody tr.jobRow:hover td.statusScheduled {
+    background: #ffd12f;
+}
+
+.table tbody tr.jobRow:hover td.statusDoneNotPaid {
+    background: #69bd7d;
+}
+
+.table tbody tr.jobRow:hover td.statusDonePaid {
+    background: #6da6dc;
+}
+
+.table tbody tr.jobRow:hover td.statusCancelled {
+    background: #e27d7d;
+}
+
+.table tbody tr.jobRow:hover td.uncoloredStatus {
+    background: #f7f9fc;
+}
+
+.table th:last-child,
+.table td:last-child {
+    border-right: 0;
+}
+
+.table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.amount {
+    text-align: left !important;
+    font-variant-numeric: tabular-nums;
+}
+
+.pipelineLink {
+    color: #1d5f98;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.pipelineLink:hover {
+    color: #123f66;
+}
+
+.paymentNotesTrigger {
+    position: relative;
+    display: inline-block;
+    color: #1d5f98;
+    cursor: help;
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
+}
+
+.paymentNotesTrigger:focus-visible {
+    outline: 2px solid #3f83c1;
+    outline-offset: 2px;
+}
+
+.paymentNotesTooltip {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    z-index: 5;
+    display: none;
+    width: max-content;
+    max-width: min(360px, 75vw);
+    max-height: 240px;
+    overflow: auto;
+    padding: 10px 12px;
+    border: 1px solid #bac8d6;
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: 0 4px 14px rgb(25 44 64 / 20%);
+    color: #2d3f53;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.45;
+    text-align: left;
+    text-decoration: none;
+    white-space: pre-wrap;
+}
+
+.paymentNotesTrigger:hover .paymentNotesTooltip,
+.paymentNotesTrigger:focus .paymentNotesTooltip {
+    display: block;
+}
+
+.message,
+.error {
+    padding: 14px;
+    border-radius: 6px;
+    color: #4d647c;
+    font-size: 13px;
+}
+
+.message {
+    background: #f4f8fc;
+}
+
+.error {
+    margin-bottom: 12px;
+    border: 1px solid #e5a0a0;
+    background: #fbe9e9;
+    color: #9f2424;
+}
+
+@media (max-width: 700px) {
+    .header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .controls {
+        width: 100%;
+    }
+
+    .searchInput {
+        flex: 1;
+        min-width: 0;
+        width: 100%;
+    }
+}

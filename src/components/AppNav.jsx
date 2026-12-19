@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Form from './Form.jsx';
+import Dashboard from './Dashboard.jsx';
 import LeadsBoard from './LeadsBoard.jsx';
 import styles from './AppNav.module.css';
 
@@ -31,6 +32,12 @@ export default function AppNav() {
                 >
                     Sale Entry
                 </button>
+                <button
+                    className={`${styles.tab} ${activeTab === 'dashboard' ? styles.active : ''}`}
+                    onClick={() => setActiveTab('dashboard')}
+                >
+                    Dashboard
+                </button>
             </div>
 
             <div className={styles.tabContent}>
@@ -39,6 +46,9 @@ export default function AppNav() {
                 </div>
                 <div className={`${styles.tabPanel} ${activeTab === 'leadsBoard' ? styles.visible : ''}`}>
                     <LeadsBoard onLeadSelect={handleLeadSelect} />
+                </div>
+                <div className={`${styles.tabPanel} ${activeTab === 'dashboard' ? styles.visible : ''}`}>
+                    <Dashboard />
                 </div>
             </div>
         </div>

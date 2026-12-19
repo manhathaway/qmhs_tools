@@ -8,6 +8,11 @@ const API_BASE_URL = 'https://api.lessannoyingcrm.com/v2/';
  * Proxy endpoint for Less Annoying CRM API requests
  */
 router.post('/lacrm', async (req, res) => {
+    const controller = new AbortController();
+    res.on('close', () => {
+        if (!res.writableEnded) controller.abort();
+    });
+
     try {
         // Read API key from environment
         const API_KEY = process.env.LACRM_API_KEY;
@@ -43,6 +48,7 @@ router.post('/lacrm', async (req, res) => {
                 'Authorization': API_KEY,
             },
             body: JSON.stringify(payload),
+            signal: controller.signal,
         });
 
         if (!response.ok) {
@@ -78,6 +84,7 @@ router.post('/lacrm', async (req, res) => {
         });
         res.json(data);
     } catch (error) {
+        if (controller.signal.aborted) return;
         console.error('LACRM API Proxy Error:', error.message);
         res.status(500).json({
             error: error.message,

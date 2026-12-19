@@ -7,6 +7,8 @@ const PIPELINE_ITEM_FIELDS = [
     'Contact',
     'Sale Date',
     'Sales Rep Assigned',
+    'Salesman',
+    'Sales Rep',
     'Sale Amount',
     'Customer Service Representative',
     'Appointment Date',
@@ -19,6 +21,12 @@ const PIPELINE_ITEM_FIELDS = [
     'Lead Source',
     'Description of Work',
     'Address',
+    'Region',
+    'JOB STATUS',
+    'Job Status',
+    'Payment Notes',
+    'Est. Installation Start Date',
+    'Actual Installation Completion Date? (Production)',
     'Space #',
     'Space Number',
     'City, State & Zip',
@@ -83,7 +91,7 @@ const extractDescriptionOfWorkFromItem = (item) => {
  * @param {object} parameters - Function parameters
  * @returns {Promise<object>} API response
  */
-export async function makeRequest(functionName, parameters = {}) {
+export async function makeRequest(functionName, parameters = {}, requestOptions = {}) {
     const body = {
         functionName,
         parameters,
@@ -98,6 +106,7 @@ export async function makeRequest(functionName, parameters = {}) {
         },
         credentials: 'include',
         body: JSON.stringify(body),
+        signal: requestOptions.signal,
     };
 
     try {
@@ -105,6 +114,12 @@ export async function makeRequest(functionName, parameters = {}) {
 
         if (!response.ok) {
             const error = await response.json().catch(() => ({}));
+            const details = error.details;
+            const detailMessage = typeof details === 'string'
+                ? details
+                : details?.message || details?.Message || details?.error || details?.Error
+                    || details?.detail || details?.title || details?.rawText || '';
+            const detailSuffix = detailMessage ? ` (${String(detailMessage).slice(0, 400)})` : '';
             console.error('❌ LACRM Proxy Error:', {
                 status: response.status,
                 statusText: response.statusText,
@@ -113,7 +128,7 @@ export async function makeRequest(functionName, parameters = {}) {
                 request_payload: error.request,
                 response: error,
             });
-            throw new Error(`API Error: ${response.status} - ${error.error || response.statusText}`);
+            throw new Error(`API Error: ${response.status} - ${error.error || response.statusText}${detailSuffix}`);
         }
 
         const result = await response.json();
@@ -123,6 +138,9 @@ export async function makeRequest(functionName, parameters = {}) {
         });
         return result;
     } catch (error) {
+        if (requestOptions.signal?.aborted) {
+            throw error;
+        }
         console.error('LACRM API Error:', error);
         throw error;
     }
@@ -184,25 +202,45 @@ export async function getItemsByDate(pipelineId, date, options = {}) {
     return filterPipelineItems(result.Results || []);
 }
 
-export async function getEventsByDateRange(pipelineId, startDate, endDate) {
+export async function getEventsByDateRange(pipelineId, startDate, endDate, requestOptions = {}) {
     const params = {
         IncludeArchivedPipelines: pipelineId,
         StartDate: startDate,
         EndDate: endDate,
     };
 
-    const result = await makeRequest('GetEvents', params);
+    const result = await makeRequest('GetEvents', params, requestOptions);
 
     // Filter events to only those with ContactIds and extract contactId + contact name + event times
     return (result.Results || [])
-        .filter(event => event.ContactIds && event.ContactIds.length > 0)
-        .map(event => ({
-            contactId: event.ContactIds[0],
-            name: event.ContactMetaData && event.ContactMetaData.length > 0
-                ? event.ContactMetaData[0].Name
-                : 'Unknown',
-            eventStartTime: event.StartDate,
-            eventEndTime: event.EndDate,
+        .filter((event) => Array.isArray(event.ContactIds) && event.ContactIds.length > 0)
+        .flatMap((event) => {
+            const contactMetadata = Array.isArray(event.ContactMetaData) ? event.ContactMetaData : [];
+            return event.ContactIds.map((contactId, index) => ({
+                contactId,
+                name: contactMetadata[index]?.Name || 'Unknown',
+                eventStartTime: event.StartDate,
+                eventEndTime: event.EndDate,
+            }));
+        });
+}
+
+export async function getPipelineItemsAttachedToContact(pipelineId, contactId, requestOptions = {}) {
+    const result = await makeRequest('GetPipelineItemsAttachedToContact', {
+        ContactId: contactId,
+    }, requestOptions);
+
+    if (!Array.isArray(result)) {
+        throw new Error('CRM response did not include attached pipeline items.');
+    }
+
+    return result
+        .filter((pipelineGroup) => String(pipelineGroup.PipelineId) === String(pipelineId))
+        .flatMap((pipelineGroup) => pipelineGroup.PipelineItems || [])
+        .map((item) => ({
+            ...item,
+            ContactId: item.ContactId || contactId,
+            contactId: item.contactId || item.ContactId || contactId,
         }));
 }
 
@@ -213,9 +251,9 @@ export async function getEventsByDateRange(pipelineId, startDate, endDate) {
  * @param {string} endDate - End date in format YYYY-MM-DD
  * @returns {Promise<array>} Array of pipeline items with contact info, filtered by appointment date
  */
-export async function getEventPipelinesForDate(pipelineId, startDate, endDate) {
+export async function getEventPipelinesForDate(pipelineId, startDate, endDate, requestOptions = {}) {
     // First get all events with contacts
-    const events = await getEventsByDateRange(pipelineId, startDate, endDate);
+    const events = await getEventsByDateRange(pipelineId, startDate, endDate, requestOptions);
 
     if (!events.length) {
         return [];
@@ -223,20 +261,19 @@ export async function getEventPipelinesForDate(pipelineId, startDate, endDate) {
 
     // For each contact, get their pipeline items
     const allPipelines = [];
+    const contactItemsCache = requestOptions.contactItemsCache || new Map();
 
     for (const event of events) {
         try {
-            const result = await makeRequest('GetPipelineItemsAttachedToContact', {
-                ContactId: event.contactId,
-            });
-
-            const pipelineGroups = (result || []).filter(
-                (pipelineGroup) => String(pipelineGroup.PipelineId) === String(pipelineId)
-            );
-
-            const allContactPipelineItems = pipelineGroups.flatMap(
-                (pipelineGroup) => pipelineGroup.PipelineItems || []
-            );
+            let allContactPipelineItems = contactItemsCache.get(event.contactId);
+            if (!allContactPipelineItems) {
+                allContactPipelineItems = await getPipelineItemsAttachedToContact(
+                    pipelineId,
+                    event.contactId,
+                    requestOptions,
+                );
+                contactItemsCache.set(event.contactId, allContactPipelineItems);
+            }
 
             const uniquePipelineIds = new Set();
             const uniqueSoldPipelineIds = new Set();
@@ -253,37 +290,36 @@ export async function getEventPipelinesForDate(pipelineId, startDate, endDate) {
             const contactPipelineCount = Number(uniquePipelineIds.size) || 0;
             const contactSoldPipelineCount = Number(uniqueSoldPipelineIds.size) || 0;
 
-            // Result is filtered to the active pipeline only.
-            pipelineGroups.forEach(pipelineGroup => {
-                const pipelineItems = pipelineGroup.PipelineItems || [];
+            allContactPipelineItems.forEach(item => {
+                const appointmentDate = item['Appointment Date'];
+                let dateToMatch = appointmentDate;
+                if (appointmentDate && appointmentDate.includes('/')) {
+                    const [month, day, year] = appointmentDate.split('/');
+                    dateToMatch = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+                }
 
-                // Filter by appointment date within the range
-                pipelineItems.forEach(item => {
-                    const appointmentDate = item['Appointment Date'];
-                    // Convert appointment date format (MM/DD/YYYY) to YYYY-MM-DD if needed
-                    let dateToMatch = appointmentDate;
-                    if (appointmentDate && appointmentDate.includes('/')) {
-                        const [month, day, year] = appointmentDate.split('/');
-                        dateToMatch = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-                    }
-
-                    // Check if date falls within the range using an exclusive end boundary.
-                    if (dateToMatch >= startDate && dateToMatch < endDate) {
-                        allPipelines.push({
-                            ...item,
-                            contactName: event.name,
-                            contactId: event.contactId,
-                            ContactId: event.contactId,
-                            eventStartTime: event.eventStartTime,
-                            eventEndTime: event.eventEndTime,
-                            contactPipelineCount,
-                            contactSoldPipelineCount,
-                        });
-                    }
-                });
+                if (dateToMatch >= startDate && dateToMatch < endDate) {
+                    allPipelines.push({
+                        ...item,
+                        contactName: event.name,
+                        contactId: event.contactId,
+                        ContactId: event.contactId,
+                        eventStartTime: event.eventStartTime,
+                        eventEndTime: event.eventEndTime,
+                        contactPipelineCount,
+                        contactSoldPipelineCount,
+                    });
+                }
             });
         } catch (err) {
-            console.error(`Error fetching pipelines for contact ${event.contactId}:`, err);
+            if (requestOptions.signal?.aborted) {
+                throw err;
+            }
+            if (requestOptions.onContactError) {
+                requestOptions.onContactError(event.contactId, err);
+                continue;
+            }
+            throw new Error(`Failed to fetch pipeline items for contact ${event.contactId}: ${err.message}`, { cause: err });
         }
     }
 
@@ -295,5 +331,6 @@ export default {
     filterPipelineItems,
     getItemsByDate,
     getEventsByDateRange,
+    getPipelineItemsAttachedToContact,
     getEventPipelinesForDate,
 };
