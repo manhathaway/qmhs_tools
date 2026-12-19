@@ -21,6 +21,7 @@ const NO_COLUMN_FILTER_KEYS = new Set([
     'installDate',
     'completionDate',
     'paymentNotes',
+    'balanceDue',
 ]);
 const REGION_HUES = {
     SC: 56,
@@ -35,6 +36,7 @@ const COLUMNS = [
     { key: 'saleDate', label: 'Date Sold' },
     { key: 'salesperson', label: 'Salesperson' },
     { key: 'amount', label: 'Sale Amount' },
+    { key: 'balanceDue', label: 'Balance Due' },
     { key: 'customer', label: 'Customer Name' },
     { key: 'pipelineItemId', label: 'Pipeline' },
     { key: 'installDate', label: 'Estimated Install Date' },
@@ -166,6 +168,26 @@ const getFieldText = (item, fieldNames) => {
     }
 
     return '';
+};
+
+const getPaymentNotesText = (item) => {
+    const paymentNotesField = Object.entries(item || {}).find(([fieldName]) => (
+        normalizeFieldName(fieldName) === 'paymentnotes'
+    ));
+    if (!paymentNotesField) return '';
+
+    const collectNotes = (value) => {
+        if (Array.isArray(value)) {
+            return value.map(collectNotes).filter(Boolean).join('\n');
+        }
+        if (value && typeof value === 'object') {
+            const candidate = value.Value ?? value.value ?? value.Name ?? value.name;
+            return candidate === undefined ? '' : collectNotes(candidate);
+        }
+        return getTextValue(value);
+    };
+
+    return collectNotes(paymentNotesField[1]);
 };
 
 const getStatusName = (item) => {
@@ -314,6 +336,35 @@ const formatCurrency = (value) => {
     }).format(numericValue);
 };
 
+const getPaymentNotesTotal = (paymentNotes) => {
+    let totalCents = 0;
+    let amountCount = 0;
+
+    const amountPattern = /(\()?(-)?\$\s*(-)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(\))?/g;
+    for (const [, openParenthesis, prefixSign, amountSign, amountText, closeParenthesis] of String(paymentNotes || '').matchAll(amountPattern)) {
+        const normalizedAmount = amountText.replace(/,/g, '');
+        const amount = Number(normalizedAmount);
+        if (!Number.isFinite(amount)) continue;
+
+        const isNegative = prefixSign || amountSign || (openParenthesis && closeParenthesis);
+        totalCents += (isNegative ? -1 : 1) * Math.round(amount * 100);
+        amountCount += 1;
+    }
+
+    return amountCount > 0 ? totalCents / 100 : null;
+};
+
+const getBalanceDue = (job) => {
+    const rawSaleAmount = String(job.amount ?? '').replace(/[^0-9.-]/g, '');
+    if (!rawSaleAmount) return null;
+
+    const saleAmount = Number(rawSaleAmount);
+    if (!Number.isFinite(saleAmount)) return null;
+
+    const paymentTotal = getPaymentNotesTotal(job.paymentNotes) ?? 0;
+    return (Math.round(saleAmount * 100) - Math.round(paymentTotal * 100)) / 100;
+};
+
 const getSaleAmount = (item) => {
     const amount = getFieldText(item, ['Sale Amount', 'Approved Amount', 'Contract Amount']);
     if (amount) return amount;
@@ -331,6 +382,7 @@ const getSaleAmount = (item) => {
 
 const mapSoldJob = (item, index) => {
     const salesperson = getFieldText(item, ['Sales Rep Assigned', 'Salesman', 'Sales Rep']);
+    const mainStatus = getStatusName(item);
     return {
         id: getPipelineItemId(item, index),
         pipelineItemId: getTextValue(item.PipelineItemId),
@@ -340,11 +392,13 @@ const mapSoldJob = (item, index) => {
         salesperson,
         customer: getCustomerName(item),
         amount: formatCurrency(getSaleAmount(item)),
-        mainStatus: getStatusName(item),
-        status: getFieldText(item, ['JOB STATUS', 'Job Status']) || getStatusName(item),
+        mainStatus,
+        status: normalizeFieldName(mainStatus).includes('cancel')
+            ? 'Cancelled'
+            : getFieldText(item, ['JOB STATUS', 'Job Status']) || mainStatus,
         installDate: normalizeDate(getFieldText(item, ['Est. Installation Start Date'])),
         completionDate: normalizeDate(getFieldText(item, ['Actual Installation Completion Date? (Production)'])),
-        paymentNotes: getFieldText(item, ['Payment Notes']),
+        paymentNotes: getPaymentNotesText(item),
     };
 };
 
@@ -372,10 +426,10 @@ const getPaymentStatusClass = (job) => {
     if (mainStatus.includes('cancelled') || mainStatus.includes('canceled')) return 'statusCancelled';
 
     const status = normalizeFieldName(job.status);
-    if (status.includes('donenotpaid')) return 'statusDoneNotPaid';
+    if (status.includes('donenotpaid') || status.includes('finalinspectionpending')) return 'statusDoneNotPaid';
     if (status.includes('donepaid')) return 'statusDonePaid';
-    if (status.includes('notstarted')) return 'statusNotStarted';
-    if (status.includes('scheduled')) return 'statusScheduled';
+    if (status.includes('notstarted') || status.includes('onhold')) return 'statusNotStarted';
+    if (status.includes('scheduled') || status.includes('inprogress') || status.includes('outforpermits')) return 'statusScheduled';
     return '';
 };
 
@@ -387,6 +441,7 @@ export default function Dashboard() {
     const [columnFilters, setColumnFilters] = useState({});
     const [saleDateRange, setSaleDateRange] = useState({ start: '', end: '' });
     const [amountRange, setAmountRange] = useState({ min: '', max: '' });
+    const [balanceDueRange, setBalanceDueRange] = useState({ min: '', max: '' });
     const [sort, setSort] = useState({ column: 'saleDate', direction: 'desc' });
     const [refreshAll, setRefreshAll] = useState(false);
     const [fetchConfirmationOpen, setFetchConfirmationOpen] = useState(false);
@@ -629,6 +684,12 @@ export default function Dashboard() {
                 if (amountRange.min !== '' && amount < Number(amountRange.min)) return false;
                 if (amountRange.max !== '' && amount > Number(amountRange.max)) return false;
             }
+            if (balanceDueRange.min !== '' || balanceDueRange.max !== '') {
+                const balanceDue = getBalanceDue(job);
+                if (balanceDue === null) return false;
+                if (balanceDueRange.min !== '' && balanceDue < Number(balanceDueRange.min)) return false;
+                if (balanceDueRange.max !== '' && balanceDue > Number(balanceDueRange.max)) return false;
+            }
 
             const matchesColumns = COLUMNS.every((column) => {
                 if (
@@ -651,20 +712,21 @@ export default function Dashboard() {
             if (!matchesColumns) return false;
             return !query
                 || Object.values(job).some((value) => String(value).toLowerCase().includes(query))
+                || String(getBalanceDue(job) ?? '').includes(query)
                 || formatCustomerName(job.customer).toLowerCase().includes(query);
         });
 
         return filtered.sort((a, b) => {
-            const aValue = a[sort.column] || '';
-            const bValue = b[sort.column] || '';
-            const comparison = sort.column === 'amount'
+            const aValue = sort.column === 'balanceDue' ? getBalanceDue(a) : a[sort.column] || '';
+            const bValue = sort.column === 'balanceDue' ? getBalanceDue(b) : b[sort.column] || '';
+            const comparison = sort.column === 'amount' || sort.column === 'balanceDue'
                 ? Number(String(aValue).replace(/[^0-9.-]/g, '')) - Number(String(bValue).replace(/[^0-9.-]/g, ''))
                 : sort.column === 'customer'
                     ? getCustomerSortName(aValue).localeCompare(getCustomerSortName(bValue), undefined, { numeric: true, sensitivity: 'base' })
                 : String(aValue).localeCompare(String(bValue), undefined, { numeric: true, sensitivity: 'base' });
             return sort.direction === 'asc' ? comparison : -comparison;
         });
-    }, [jobs, search, columnFilters, saleDateRange, amountRange, sort]);
+    }, [jobs, search, columnFilters, saleDateRange, amountRange, balanceDueRange, sort]);
 
     const toggleSort = (column) => {
         setSort((current) => ({
@@ -678,6 +740,7 @@ export default function Dashboard() {
         setColumnFilters({});
         setSaleDateRange({ start: '', end: '' });
         setAmountRange({ min: '', max: '' });
+        setBalanceDueRange({ min: '', max: '' });
     };
 
     const cancelLoading = () => {
@@ -879,6 +942,37 @@ export default function Dashboard() {
                                                         />
                                                     </label>
                                                 </div>
+                                            ) : column.key === 'balanceDue' ? (
+                                                <div className={styles.amountRangeFilter}>
+                                                    <label>
+                                                        <span>Min</span>
+                                                        <input
+                                                            type="number"
+                                                            step="0.01"
+                                                            value={balanceDueRange.min}
+                                                            max={balanceDueRange.max || undefined}
+                                                            onChange={(event) => setBalanceDueRange((current) => ({
+                                                                ...current,
+                                                                min: event.target.value,
+                                                            }))}
+                                                            aria-label="Minimum balance due in dollars"
+                                                        />
+                                                    </label>
+                                                    <label>
+                                                        <span>Max</span>
+                                                        <input
+                                                            type="number"
+                                                            step="0.01"
+                                                            value={balanceDueRange.max}
+                                                            min={balanceDueRange.min || undefined}
+                                                            onChange={(event) => setBalanceDueRange((current) => ({
+                                                                ...current,
+                                                                max: event.target.value,
+                                                            }))}
+                                                            aria-label="Maximum balance due in dollars"
+                                                        />
+                                                    </label>
+                                                </div>
                                             ) : MULTI_SELECT_FILTER_KEYS.has(column.key) ? (
                                                 <div className={styles.multiSelectFilter}>
                                                     <button
@@ -964,6 +1058,8 @@ export default function Dashboard() {
                         <tbody>
                             {filteredJobs.map((job) => {
                                 const paymentStatusClass = getPaymentStatusClass(job);
+                                const balanceDue = getBalanceDue(job);
+                                const formattedBalanceDue = balanceDue === null ? '' : formatCurrency(String(balanceDue));
                                 const rowStatusClass = paymentStatusClass || 'statusUncolored';
                                 const rowClasses = `${styles.jobRow} ${styles[rowStatusClass]}`;
                                 return (
@@ -974,7 +1070,7 @@ export default function Dashboard() {
                                     >
                                         {COLUMNS.map((column) => {
                                             const cellClasses = [
-                                                column.key === 'amount' ? styles.amount : '',
+                                                column.key === 'amount' || column.key === 'balanceDue' ? styles.amount : '',
                                                 column.key === 'status' && paymentStatusClass ? styles[paymentStatusClass] : '',
                                                 column.key === 'status' && !paymentStatusClass ? styles.uncoloredStatus : '',
                                             ].filter(Boolean).join(' ');
@@ -1012,6 +1108,8 @@ export default function Dashboard() {
                                                                 </span>
                                                             </span>
                                                         )
+                                                    ) : column.key === 'balanceDue' ? (
+                                                        formattedBalanceDue
                                                     ) : column.key === 'customer'
                                                         ? formatCustomerName(job.customer)
                                                         : column.key.endsWith('Date')
