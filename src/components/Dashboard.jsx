@@ -39,8 +39,8 @@ const COLUMNS = [
     { key: 'balanceDue', label: 'Balance Due' },
     { key: 'customer', label: 'Customer Name' },
     { key: 'pipelineItemId', label: 'Pipeline' },
-    { key: 'installDate', label: 'Estimated Install Date' },
-    { key: 'completionDate', label: 'Estimated Completion Date' },
+    { key: 'installDate', label: 'Est. Install Date' },
+    { key: 'completionDate', label: 'Est. Completion Date' },
     { key: 'paymentNotes', label: 'Payment Notes' },
 ];
 
@@ -362,7 +362,12 @@ const getBalanceDue = (job) => {
     if (!Number.isFinite(saleAmount)) return null;
 
     const paymentTotal = getPaymentNotesTotal(job.paymentNotes) ?? 0;
-    return (Math.round(saleAmount * 100) - Math.round(paymentTotal * 100)) / 100;
+    const saleAmountCents = Math.round(saleAmount * 100);
+    const balanceDueCents = saleAmountCents - Math.round(paymentTotal * 100);
+    const mainStatus = normalizeFieldName(job.mainStatus);
+    const isCancelled = mainStatus.includes('cancelled') || mainStatus.includes('canceled');
+
+    return (balanceDueCents - (isCancelled ? saleAmountCents : 0)) / 100;
 };
 
 const getSaleAmount = (item) => {
@@ -412,8 +417,6 @@ const isIncludedJobRow = (job) => {
     return INCLUDED_MAIN_STATUSES.some((includedStatus) => status.includes(includedStatus));
 };
 
-const isDoneAndPaidJob = (job) => normalizeFieldName(job.status).includes('donepaid');
-
 const getJobRowStyle = (job) => {
     return {
         '--region-hue': REGION_HUES[job.region] ?? REGION_HUES.CC,
@@ -439,17 +442,21 @@ export default function Dashboard() {
     const [mainStatusValues, setMainStatusValues] = useState([]);
     const [search, setSearch] = useState('');
     const [columnFilters, setColumnFilters] = useState({});
+    const [paymentNotesPresence, setPaymentNotesPresence] = useState('all');
+    const [paymentNotesContains, setPaymentNotesContains] = useState('');
     const [saleDateRange, setSaleDateRange] = useState({ start: '', end: '' });
     const [amountRange, setAmountRange] = useState({ min: '', max: '' });
     const [balanceDueRange, setBalanceDueRange] = useState({ min: '', max: '' });
     const [sort, setSort] = useState({ column: 'saleDate', direction: 'desc' });
-    const [refreshAll, setRefreshAll] = useState(false);
+    const [selectedJobIds, setSelectedJobIds] = useState(() => new Set());
+    const [selectionFilter, setSelectionFilter] = useState('all');
     const [fetchConfirmationOpen, setFetchConfirmationOpen] = useState(false);
     const [loading, setLoading] = useState(false);
     const [loadCancelled, setLoadCancelled] = useState(false);
     const [error, setError] = useState('');
     const activeLoadController = useRef(null);
     const fetchConfirmationRef = useRef(null);
+    const selectAllCheckboxRef = useRef(null);
     const cachedJobsRef = useRef(jobs);
     const directPipelineItemsCache = useRef(null);
     const eventItemsByMonthCache = useRef(new Map());
@@ -478,13 +485,9 @@ export default function Dashboard() {
 
     const loadJobs = useCallback(async (
         mode = 'refresh',
-        includeDoneAndPaid = false,
+        selectedIds = new Set(),
     ) => {
         const cachedJobs = cachedJobsRef.current;
-        if (mode === 'refresh' && cachedJobs.length === 0) {
-            setError('No saved jobs to refresh. Click Search to load jobs.');
-            return;
-        }
 
         const controller = new AbortController();
         activeLoadController.current = controller;
@@ -498,7 +501,7 @@ export default function Dashboard() {
                 const unrefreshableJobs = [];
 
                 cachedJobs
-                    .filter((job) => includeDoneAndPaid || !isDoneAndPaidJob(job))
+                    .filter((job) => selectedIds.has(job.id))
                     .forEach((job) => {
                         if (!job.pipelineItemId || !job.contactId) {
                             unrefreshableJobs.push(job);
@@ -557,6 +560,30 @@ export default function Dashboard() {
                     });
                 });
 
+                const selectedPipelineItemIds = new Set(
+                    Array.from(jobsByContact.values()).flatMap((targetIds) => Array.from(targetIds)),
+                );
+                directItemsResponse.Results.forEach((item, index) => {
+                    const pipelineItemId = getTextValue(item.PipelineItemId);
+                    if (!selectedPipelineItemIds.has(pipelineItemId) || updatedJobsById.has(pipelineItemId)) return;
+
+                    const previousJob = cachedJobs.find((job) => job.pipelineItemId === pipelineItemId);
+                    if (!previousJob) return;
+
+                    const updatedJob = mapSoldJob({
+                        ...item,
+                        ContactId: item.ContactId || previousJob.contactId,
+                        contactId: item.contactId || item.ContactId || previousJob.contactId,
+                    }, index);
+                    updatedJobsById.set(pipelineItemId, {
+                        ...previousJob,
+                        ...Object.fromEntries(
+                            ['region', 'saleDate', 'salesperson', 'customer', 'amount', 'mainStatus', 'status', 'installDate', 'completionDate', 'paymentNotes']
+                                .map((key) => [key, updatedJob[key] || previousJob[key]]),
+                        ),
+                    });
+                });
+
                 const knownJobIds = new Set(cachedJobs.map((job) => job.pipelineItemId || job.id));
                 const newJobs = directItemsResponse.Results
                     .filter(isIncludedJob)
@@ -578,7 +605,7 @@ export default function Dashboard() {
                 setMainStatusValues(Array.from(new Set(refreshedJobs.map((job) => job.mainStatus).filter(Boolean))).sort());
                 storeJobs(refreshedJobs);
                 if (unrefreshableJobs.length > 0) {
-                    setError(`${unrefreshableJobs.length} unfinished job(s) could not be refreshed because a PipelineItemId or ContactId is missing.`);
+                    setError(`${unrefreshableJobs.length} selected job(s) could not be refreshed because a PipelineItemId or ContactId is missing.`);
                 }
                 return;
             }
@@ -647,6 +674,7 @@ export default function Dashboard() {
                     && isCurrentYearDate(normalizeDate(getFieldText(item, ['Sale Date']))))
                 .map((item, index) => mapSoldJob(item, index))
                 .sort((a, b) => b.saleDate.localeCompare(a.saleDate));
+            setSelectedJobIds(new Set());
             storeJobs(soldJobs);
             if (contactRequestErrors.length > 0) {
                 const firstError = contactRequestErrors[0];
@@ -672,7 +700,14 @@ export default function Dashboard() {
 
     const filteredJobs = useMemo(() => {
         const query = search.trim().toLowerCase();
+        const paymentNotesQuery = paymentNotesContains.trim().toLowerCase();
         const filtered = jobs.filter((job) => {
+            if (selectionFilter === 'selected' && !selectedJobIds.has(job.id)) return false;
+            const paymentNotes = String(job.paymentNotes || '');
+            const hasPaymentNotes = Boolean(paymentNotes.trim());
+            if (paymentNotesPresence === 'has' && !hasPaymentNotes) return false;
+            if (paymentNotesPresence === 'none' && hasPaymentNotes) return false;
+            if (paymentNotesQuery && !paymentNotes.toLowerCase().includes(paymentNotesQuery)) return false;
             if (!isCurrentYearDate(job.saleDate)) return false;
             if (saleDateRange.start && job.saleDate < saleDateRange.start) return false;
             if (saleDateRange.end && job.saleDate > saleDateRange.end) return false;
@@ -726,7 +761,17 @@ export default function Dashboard() {
                 : String(aValue).localeCompare(String(bValue), undefined, { numeric: true, sensitivity: 'base' });
             return sort.direction === 'asc' ? comparison : -comparison;
         });
-    }, [jobs, search, columnFilters, saleDateRange, amountRange, balanceDueRange, sort]);
+    }, [jobs, search, columnFilters, paymentNotesPresence, paymentNotesContains, saleDateRange, amountRange, balanceDueRange, sort, selectedJobIds, selectionFilter]);
+
+    const allVisibleJobsSelected = filteredJobs.length > 0
+        && filteredJobs.every((job) => selectedJobIds.has(job.id));
+    const someVisibleJobsSelected = filteredJobs.some((job) => selectedJobIds.has(job.id));
+
+    useEffect(() => {
+        if (selectAllCheckboxRef.current) {
+            selectAllCheckboxRef.current.indeterminate = someVisibleJobsSelected && !allVisibleJobsSelected;
+        }
+    }, [allVisibleJobsSelected, someVisibleJobsSelected]);
 
     const toggleSort = (column) => {
         setSort((current) => ({
@@ -738,6 +783,8 @@ export default function Dashboard() {
     const clearFilters = () => {
         setSearch('');
         setColumnFilters({});
+        setPaymentNotesPresence('all');
+        setPaymentNotesContains('');
         setSaleDateRange({ start: '', end: '' });
         setAmountRange({ min: '', max: '' });
         setBalanceDueRange({ min: '', max: '' });
@@ -781,21 +828,11 @@ export default function Dashboard() {
                         </button>
                     ) : (
                         <>
-                            <label className={styles.refreshAllLabel}>
-                                Refresh All
-                                <input
-                                    type="checkbox"
-                                    checked={refreshAll}
-                                    onChange={(event) => setRefreshAll(event.target.checked)}
-                                />
-                            </label>
                             <button
                                 className={hasLoadedData ? '' : styles.refreshButton}
                                 type="button"
-                                title={refreshAll
-                                    ? 'Update all saved jobs from the CRM'
-                                    : 'Update saved jobs except Done & Paid jobs'}
-                                onClick={() => loadJobs('refresh', refreshAll)}
+                                title="Check for new sales and update selected jobs from the CRM"
+                                onClick={() => loadJobs('refresh', selectedJobIds)}
                             >
                                 Refresh
                             </button>
@@ -807,6 +844,20 @@ export default function Dashboard() {
                             >
                                 Fetch
                             </button>
+                            <label className={styles.selectAllLabel}>
+                                Select All
+                                <input
+                                    ref={selectAllCheckboxRef}
+                                    type="checkbox"
+                                        checked={allVisibleJobsSelected}
+                                        disabled={filteredJobs.length === 0}
+                                    onChange={(event) => setSelectedJobIds(
+                                        event.target.checked
+                                            ? new Set(filteredJobs.map((job) => job.id))
+                                            : new Set(),
+                                    )}
+                                />
+                            </label>
                         </>
                     )}
                 </div>
@@ -871,6 +922,11 @@ export default function Dashboard() {
                                     return (
                                         <th
                                             key={column.key}
+                                            className={NO_COLUMN_FILTER_KEYS.has(column.key)
+                                                && column.key !== 'balanceDue'
+                                                && column.key !== 'paymentNotes'
+                                                ? styles.noFilterHeader
+                                                : ''}
                                             scope="col"
                                             aria-sort={isSorted ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
                                         >
@@ -973,6 +1029,27 @@ export default function Dashboard() {
                                                         />
                                                     </label>
                                                 </div>
+                                            ) : column.key === 'paymentNotes' ? (
+                                                <div className={styles.paymentNotesFilter}>
+                                                    <select
+                                                        className={styles.columnFilter}
+                                                        value={paymentNotesPresence}
+                                                        onChange={(event) => setPaymentNotesPresence(event.target.value)}
+                                                        aria-label="Filter jobs by payment note presence"
+                                                    >
+                                                        <option value="all">All</option>
+                                                        <option value="has">Nonempty</option>
+                                                        <option value="none">Empty</option>
+                                                    </select>
+                                                    <input
+                                                        className={styles.columnFilter}
+                                                        type="search"
+                                                        value={paymentNotesContains}
+                                                        onChange={(event) => setPaymentNotesContains(event.target.value)}
+                                                        placeholder="Filter"
+                                                        aria-label="Filter payment notes by text"
+                                                    />
+                                                </div>
                                             ) : MULTI_SELECT_FILTER_KEYS.has(column.key) ? (
                                                 <div className={styles.multiSelectFilter}>
                                                     <button
@@ -1053,6 +1130,18 @@ export default function Dashboard() {
                                         </th>
                                     );
                                 })}
+                                <th className={styles.selectionColumn} scope="col">
+                                    Select
+                                    <select
+                                        className={styles.selectionFilter}
+                                        value={selectionFilter}
+                                        onChange={(event) => setSelectionFilter(event.target.value)}
+                                        aria-label="Filter jobs by selection"
+                                    >
+                                        <option value="all">All</option>
+                                        <option value="selected">Selected</option>
+                                    </select>
+                                </th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1118,6 +1207,23 @@ export default function Dashboard() {
                                                 </td>
                                             );
                                         })}
+                                        <td className={styles.selectionColumn}>
+                                            <input
+                                                type="checkbox"
+                                                checked={selectedJobIds.has(job.id)}
+                                                disabled={loading}
+                                                onChange={(event) => setSelectedJobIds((current) => {
+                                                    const next = new Set(current);
+                                                    if (event.target.checked) {
+                                                        next.add(job.id);
+                                                    } else {
+                                                        next.delete(job.id);
+                                                    }
+                                                    return next;
+                                                })}
+                                                aria-label={`Select ${job.customer || 'job'}`}
+                                            />
+                                        </td>
                                     </tr>
                                 );
                             })}

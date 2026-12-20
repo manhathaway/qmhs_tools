@@ -58,7 +58,11 @@
     color: #2d3f53;
 }
 
-.refreshAllLabel {
+.searchInput::placeholder {
+    font-size: 12px;
+}
+
+.selectAllLabel {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -69,7 +73,7 @@
     cursor: pointer;
 }
 
-.refreshAllLabel input {
+.selectAllLabel input {
     margin: 0;
     accent-color: #3f83c1;
 }
@@ -207,6 +211,49 @@
     vertical-align: top;
 }
 
+.table th.selectionColumn,
+.table td.selectionColumn {
+    width: 74px;
+    min-width: 74px;
+    max-width: 74px;
+    padding: 8px 3px;
+    text-align: center;
+    vertical-align: middle;
+}
+
+.table th.noFilterHeader {
+    text-align: left;
+    vertical-align: middle;
+}
+
+.table th.selectionColumn {
+    text-align: left;
+    vertical-align: top;
+}
+
+.selectionFilter {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: 30px;
+    margin-top: 7px;
+    padding: 0 4px;
+    border: 1px solid #c4ced9;
+    border-radius: 4px;
+    background: #fff;
+    color: #3c5269;
+    font-size: 12px;
+    text-align: left;
+}
+
+.selectionColumn input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: #3f83c1;
+    cursor: pointer;
+}
+
 .sortButton {
     border: 0;
     padding: 0;
@@ -223,6 +270,7 @@
 
 .sortButton:focus-visible,
 .columnFilter:focus-visible,
+.selectionFilter:focus-visible,
 .multiSelectTrigger:focus-visible,
 .dateRangeFilter input:focus-visible,
 .amountRangeFilter input:focus-visible {
@@ -242,6 +290,16 @@
     background: #fff;
     color: #3c5269;
     font-size: 12px;
+}
+
+.paymentNotesFilter {
+    display: grid;
+    gap: 6px;
+    margin-top: 7px;
+}
+
+.paymentNotesFilter .columnFilter {
+    margin-top: 0;
 }
 
 .multiSelectFilter {

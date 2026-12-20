@@ -21,6 +21,12 @@ export default function AppNav() {
         <div className={styles.appContainer}>
             <div className={styles.tabBar}>
                 <button
+                    className={`${styles.tab} ${activeTab === 'dashboard' ? styles.active : ''}`}
+                    onClick={() => setActiveTab('dashboard')}
+                >
+                    Dashboard
+                </button>
+                <button
                     className={`${styles.tab} ${activeTab === 'leadsBoard' ? styles.active : ''}`}
                     onClick={() => setActiveTab('leadsBoard')}
                 >
@@ -31,12 +37,6 @@ export default function AppNav() {
                     onClick={() => setActiveTab('saleEntry')}
                 >
                     Sale Entry
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'dashboard' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('dashboard')}
-                >
-                    Dashboard
                 </button>
             </div>
 
