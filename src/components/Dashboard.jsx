@@ -20,6 +20,8 @@ const NO_COLUMN_FILTER_KEYS = new Set([
     'pipelineItemId',
     'installDate',
     'completionDate',
+    'paymentDate',
+    'accountingPaymentDate',
     'paymentNotes',
     'balanceDue',
 ]);
@@ -40,7 +42,10 @@ const COLUMNS = [
     { key: 'customer', label: 'Customer Name' },
     { key: 'pipelineItemId', label: 'Pipeline' },
     { key: 'installDate', label: 'Est. Install Date' },
-    { key: 'completionDate', label: 'Est. Completion Date' },
+    { key: 'completionDate', label: 'Completion Date' },
+    { key: 'paymentDate', label: 'Est. Payment Date' },
+    { key: 'accountingPaymentDate', label: 'Payment Date' },
+    { key: 'paymentType', label: 'Payment Type' },
     { key: 'paymentNotes', label: 'Payment Notes' },
 ];
 
@@ -48,7 +53,9 @@ const parseCachedJobs = (serialized) => {
     if (!serialized) return [];
     const cached = JSON.parse(serialized);
     return Array.isArray(cached)
-        ? cached.filter((job) => job && typeof job === 'object' && typeof job.id === 'string')
+        ? cached
+            .filter((job) => job && typeof job === 'object' && typeof job.id === 'string')
+            .map((job) => ({ ...job }))
         : [];
 };
 
@@ -403,6 +410,9 @@ const mapSoldJob = (item, index) => {
             : getFieldText(item, ['JOB STATUS', 'Job Status']) || mainStatus,
         installDate: normalizeDate(getFieldText(item, ['Est. Installation Start Date'])),
         completionDate: normalizeDate(getFieldText(item, ['Actual Installation Completion Date? (Production)'])),
+        paymentDate: normalizeDate(getFieldText(item, ['Est. Payment/Collection Date'])),
+        accountingPaymentDate: normalizeDate(getFieldText(item, ['Pay Date? - (Accounting)'])),
+        paymentType: getFieldText(item, ['Payment Type']),
         paymentNotes: getPaymentNotesText(item),
     };
 };
@@ -432,7 +442,7 @@ const getPaymentStatusClass = (job) => {
     if (status.includes('donenotpaid') || status.includes('finalinspectionpending')) return 'statusDoneNotPaid';
     if (status.includes('donepaid')) return 'statusDonePaid';
     if (status.includes('notstarted') || status.includes('onhold')) return 'statusNotStarted';
-    if (status.includes('scheduled') || status.includes('inprogress') || status.includes('outforpermits')) return 'statusScheduled';
+    if (status.includes('scheduled') || status.includes('inprogress') || status.includes('outforpermits') || status.includes('inmaterials')) return 'statusScheduled';
     return '';
 };
 
@@ -445,9 +455,19 @@ export default function Dashboard() {
     const [paymentNotesPresence, setPaymentNotesPresence] = useState('all');
     const [paymentNotesContains, setPaymentNotesContains] = useState('');
     const [saleDateRange, setSaleDateRange] = useState({ start: '', end: '' });
+    const [installDateRange, setInstallDateRange] = useState({ start: '', end: '' });
+    const [installDatePresence, setInstallDatePresence] = useState('all');
+    const [completionDateRange, setCompletionDateRange] = useState({ start: '', end: '' });
+    const [completionDatePresence, setCompletionDatePresence] = useState('all');
+    const [paymentDateRange, setPaymentDateRange] = useState({ start: '', end: '' });
+    const [paymentDatePresence, setPaymentDatePresence] = useState('all');
+    const [accountingPaymentDateRange, setAccountingPaymentDateRange] = useState({ start: '', end: '' });
+    const [accountingPaymentDatePresence, setAccountingPaymentDatePresence] = useState('all');
     const [amountRange, setAmountRange] = useState({ min: '', max: '' });
     const [balanceDueRange, setBalanceDueRange] = useState({ min: '', max: '' });
     const [sort, setSort] = useState({ column: 'saleDate', direction: 'desc' });
+    const [visibleColumnKeys, setVisibleColumnKeys] = useState(() => new Set(COLUMNS.map((column) => column.key)));
+    const [filterLogic, setFilterLogic] = useState('and');
     const [selectedJobIds, setSelectedJobIds] = useState(() => new Set());
     const [selectionFilter, setSelectionFilter] = useState('all');
     const [fetchConfirmationOpen, setFetchConfirmationOpen] = useState(false);
@@ -553,8 +573,13 @@ export default function Dashboard() {
                         updatedJobsById.set(pipelineItemId, {
                             ...previousJob,
                             ...Object.fromEntries(
-                                ['region', 'saleDate', 'salesperson', 'customer', 'amount', 'mainStatus', 'status', 'installDate', 'completionDate', 'paymentNotes']
-                                    .map((key) => [key, updatedJob[key] || previousJob[key]]),
+                                ['region', 'saleDate', 'salesperson', 'customer', 'amount', 'mainStatus', 'status', 'installDate', 'completionDate', 'paymentDate', 'accountingPaymentDate', 'paymentType', 'paymentNotes']
+                                    .map((key) => [
+                                        key,
+                                        key === 'completionDate' || key === 'paymentDate' || key === 'accountingPaymentDate'
+                                            ? updatedJob[key]
+                                            : updatedJob[key] || previousJob[key],
+                                    ]),
                             ),
                         });
                     });
@@ -578,8 +603,13 @@ export default function Dashboard() {
                     updatedJobsById.set(pipelineItemId, {
                         ...previousJob,
                         ...Object.fromEntries(
-                            ['region', 'saleDate', 'salesperson', 'customer', 'amount', 'mainStatus', 'status', 'installDate', 'completionDate', 'paymentNotes']
-                                .map((key) => [key, updatedJob[key] || previousJob[key]]),
+                            ['region', 'saleDate', 'salesperson', 'customer', 'amount', 'mainStatus', 'status', 'installDate', 'completionDate', 'paymentDate', 'accountingPaymentDate', 'paymentType', 'paymentNotes']
+                                .map((key) => [
+                                    key,
+                                    key === 'completionDate' || key === 'paymentDate' || key === 'accountingPaymentDate'
+                                        ? updatedJob[key]
+                                        : updatedJob[key] || previousJob[key],
+                                ]),
                         ),
                     });
                 });
@@ -702,53 +732,131 @@ export default function Dashboard() {
         const query = search.trim().toLowerCase();
         const paymentNotesQuery = paymentNotesContains.trim().toLowerCase();
         const filtered = jobs.filter((job) => {
-            if (selectionFilter === 'selected' && !selectedJobIds.has(job.id)) return false;
+            if (!isCurrentYearDate(job.saleDate)) return false;
+
+            const filterResults = [];
+            const addFilterResult = (active, matches) => {
+                if (active) filterResults.push(matches);
+            };
             const paymentNotes = String(job.paymentNotes || '');
             const hasPaymentNotes = Boolean(paymentNotes.trim());
-            if (paymentNotesPresence === 'has' && !hasPaymentNotes) return false;
-            if (paymentNotesPresence === 'none' && hasPaymentNotes) return false;
-            if (paymentNotesQuery && !paymentNotes.toLowerCase().includes(paymentNotesQuery)) return false;
-            if (!isCurrentYearDate(job.saleDate)) return false;
-            if (saleDateRange.start && job.saleDate < saleDateRange.start) return false;
-            if (saleDateRange.end && job.saleDate > saleDateRange.end) return false;
-            if (amountRange.min !== '' || amountRange.max !== '') {
+            addFilterResult(
+                selectionFilter === 'selected',
+                selectedJobIds.has(job.id),
+            );
+            addFilterResult(
+                paymentNotesPresence !== 'all',
+                paymentNotesPresence === 'has' ? hasPaymentNotes : !hasPaymentNotes,
+            );
+            addFilterResult(
+                Boolean(paymentNotesQuery),
+                paymentNotes.toLowerCase().includes(paymentNotesQuery),
+            );
+            addFilterResult(
+                Boolean(saleDateRange.start || saleDateRange.end),
+                (!saleDateRange.start || job.saleDate >= saleDateRange.start)
+                    && (!saleDateRange.end || job.saleDate <= saleDateRange.end),
+            );
+
+            const installDate = String(job.installDate || '').trim();
+            addFilterResult(
+                installDatePresence !== 'all' || Boolean(installDateRange.start || installDateRange.end),
+                (installDatePresence === 'all'
+                    || (installDatePresence === 'has' ? Boolean(installDate) : !installDate))
+                    && (!installDateRange.start || (installDate && installDate >= installDateRange.start))
+                    && (!installDateRange.end || (installDate && installDate <= installDateRange.end)),
+            );
+
+            const completionDate = String(job.completionDate || '').trim();
+            addFilterResult(
+                completionDatePresence !== 'all' || Boolean(completionDateRange.start || completionDateRange.end),
+                (completionDatePresence === 'all'
+                    || (completionDatePresence === 'has' ? Boolean(completionDate) : !completionDate))
+                    && (!completionDateRange.start || (completionDate && completionDate >= completionDateRange.start))
+                    && (!completionDateRange.end || (completionDate && completionDate <= completionDateRange.end)),
+            );
+
+            const paymentDate = String(job.paymentDate || '').trim();
+            addFilterResult(
+                paymentDatePresence !== 'all' || Boolean(paymentDateRange.start || paymentDateRange.end),
+                (paymentDatePresence === 'all'
+                    || (paymentDatePresence === 'has' ? Boolean(paymentDate) : !paymentDate))
+                    && (!paymentDateRange.start || (paymentDate && paymentDate >= paymentDateRange.start))
+                    && (!paymentDateRange.end || (paymentDate && paymentDate <= paymentDateRange.end)),
+            );
+
+            const accountingPaymentDate = String(job.accountingPaymentDate || '').trim();
+            addFilterResult(
+                accountingPaymentDatePresence !== 'all'
+                    || Boolean(accountingPaymentDateRange.start || accountingPaymentDateRange.end),
+                (accountingPaymentDatePresence === 'all'
+                    || (accountingPaymentDatePresence === 'has'
+                        ? Boolean(accountingPaymentDate)
+                        : !accountingPaymentDate))
+                    && (!accountingPaymentDateRange.start
+                        || (accountingPaymentDate && accountingPaymentDate >= accountingPaymentDateRange.start))
+                    && (!accountingPaymentDateRange.end
+                        || (accountingPaymentDate && accountingPaymentDate <= accountingPaymentDateRange.end)),
+            );
+
+            const hasAmountRange = amountRange.min !== '' || amountRange.max !== '';
+            if (hasAmountRange) {
                 const rawAmount = String(job.amount || '').replace(/[^0-9.-]/g, '');
-                if (!rawAmount) return false;
                 const amount = Number(rawAmount);
-                if (!Number.isFinite(amount)) return false;
-                if (amountRange.min !== '' && amount < Number(amountRange.min)) return false;
-                if (amountRange.max !== '' && amount > Number(amountRange.max)) return false;
-            }
-            if (balanceDueRange.min !== '' || balanceDueRange.max !== '') {
-                const balanceDue = getBalanceDue(job);
-                if (balanceDue === null) return false;
-                if (balanceDueRange.min !== '' && balanceDue < Number(balanceDueRange.min)) return false;
-                if (balanceDueRange.max !== '' && balanceDue > Number(balanceDueRange.max)) return false;
+                addFilterResult(
+                    true,
+                    Boolean(rawAmount)
+                        && Number.isFinite(amount)
+                        && (amountRange.min === '' || amount >= Number(amountRange.min))
+                        && (amountRange.max === '' || amount <= Number(amountRange.max)),
+                );
             }
 
-            const matchesColumns = COLUMNS.every((column) => {
+            const hasBalanceDueRange = balanceDueRange.min !== '' || balanceDueRange.max !== '';
+            if (hasBalanceDueRange) {
+                const balanceDue = getBalanceDue(job);
+                addFilterResult(
+                    true,
+                    balanceDue !== null
+                        && (balanceDueRange.min === '' || balanceDue >= Number(balanceDueRange.min))
+                        && (balanceDueRange.max === '' || balanceDue <= Number(balanceDueRange.max)),
+                );
+            }
+
+            COLUMNS.forEach((column) => {
                 if (
                     NO_COLUMN_FILTER_KEYS.has(column.key)
                     || column.key === 'saleDate'
                     || column.key === 'amount'
-                ) return true;
+                ) return;
 
                 const selectedValue = columnFilters[column.key];
                 const value = String(job[column.key] || '');
                 if (MULTI_SELECT_FILTER_KEYS.has(column.key)) {
-                    return !Array.isArray(selectedValue)
-                        || selectedValue.includes(value || EMPTY_VALUE);
+                    addFilterResult(
+                        Array.isArray(selectedValue),
+                        !Array.isArray(selectedValue) || selectedValue.includes(value || EMPTY_VALUE),
+                    );
+                    return;
                 }
 
-                if (!selectedValue || selectedValue === ALL_VALUES) return true;
-                return selectedValue === EMPTY_VALUE ? !value : value === selectedValue;
+                const active = Boolean(selectedValue && selectedValue !== ALL_VALUES);
+                addFilterResult(
+                    active,
+                    selectedValue === EMPTY_VALUE ? !value : value === selectedValue,
+                );
             });
 
-            if (!matchesColumns) return false;
-            return !query
-                || Object.values(job).some((value) => String(value).toLowerCase().includes(query))
-                || String(getBalanceDue(job) ?? '').includes(query)
-                || formatCustomerName(job.customer).toLowerCase().includes(query);
+            addFilterResult(
+                Boolean(query),
+                Object.values(job).some((value) => String(value).toLowerCase().includes(query))
+                    || String(getBalanceDue(job) ?? '').includes(query)
+                    || formatCustomerName(job.customer).toLowerCase().includes(query),
+            );
+
+            return filterLogic === 'or'
+                ? filterResults.length === 0 || filterResults.some(Boolean)
+                : filterResults.every(Boolean);
         });
 
         return filtered.sort((a, b) => {
@@ -761,8 +869,31 @@ export default function Dashboard() {
                 : String(aValue).localeCompare(String(bValue), undefined, { numeric: true, sensitivity: 'base' });
             return sort.direction === 'asc' ? comparison : -comparison;
         });
-    }, [jobs, search, columnFilters, paymentNotesPresence, paymentNotesContains, saleDateRange, amountRange, balanceDueRange, sort, selectedJobIds, selectionFilter]);
+    }, [
+        jobs,
+        search,
+        filterLogic,
+        columnFilters,
+        paymentNotesPresence,
+        paymentNotesContains,
+        saleDateRange,
+        installDateRange,
+        installDatePresence,
+        completionDateRange,
+        completionDatePresence,
+        paymentDateRange,
+        paymentDatePresence,
+        accountingPaymentDateRange,
+        accountingPaymentDatePresence,
+        amountRange,
+        balanceDueRange,
+        sort,
+        selectedJobIds,
+        selectionFilter,
+    ]);
 
+    const visibleColumns = COLUMNS.filter((column) => visibleColumnKeys.has(column.key));
+    const allColumnsVisible = visibleColumns.length === COLUMNS.length;
     const allVisibleJobsSelected = filteredJobs.length > 0
         && filteredJobs.every((job) => selectedJobIds.has(job.id));
     const someVisibleJobsSelected = filteredJobs.some((job) => selectedJobIds.has(job.id));
@@ -780,12 +911,33 @@ export default function Dashboard() {
         }));
     };
 
+    const toggleColumn = (columnKey) => {
+        setVisibleColumnKeys((current) => {
+            const next = new Set(current);
+            if (next.has(columnKey)) {
+                next.delete(columnKey);
+            } else {
+                next.add(columnKey);
+            }
+            return next;
+        });
+    };
+
     const clearFilters = () => {
         setSearch('');
         setColumnFilters({});
         setPaymentNotesPresence('all');
         setPaymentNotesContains('');
+        setFilterLogic('and');
         setSaleDateRange({ start: '', end: '' });
+        setInstallDateRange({ start: '', end: '' });
+        setInstallDatePresence('all');
+        setCompletionDateRange({ start: '', end: '' });
+        setCompletionDatePresence('all');
+        setPaymentDateRange({ start: '', end: '' });
+        setPaymentDatePresence('all');
+        setAccountingPaymentDateRange({ start: '', end: '' });
+        setAccountingPaymentDatePresence('all');
         setAmountRange({ min: '', max: '' });
         setBalanceDueRange({ min: '', max: '' });
     };
@@ -811,55 +963,132 @@ export default function Dashboard() {
                     <p>{filteredJobs.length} of {jobs.length} jobs</p>
                 </div>
                 <div className={styles.controls}>
-                    <input
-                        className={styles.searchInput}
-                        type="search"
-                        value={search}
-                        onChange={(event) => setSearch(event.target.value)}
-                        placeholder="Filter"
-                        aria-label="Filter loaded jobs"
-                    />
-                    <button className={styles.clearButton} type="button" onClick={clearFilters} disabled={loading}>
-                        Reset filters
-                    </button>
-                    {loading ? (
-                        <button className={styles.cancelButton} type="button" onClick={cancelLoading}>
-                            Cancel
-                        </button>
-                    ) : (
-                        <>
+                    <div className={styles.columnGroup}>
+                        <span className={styles.controlGroupLabel}>Columns</span>
+                        <div className={styles.columnVisibility}>
                             <button
-                                className={hasLoadedData ? '' : styles.refreshButton}
+                                className={`${styles.clearButton} ${styles.columnVisibilityTrigger}`}
                                 type="button"
-                                title="Check for new sales and update selected jobs from the CRM"
-                                onClick={() => loadJobs('refresh', selectedJobIds)}
+                                popovertarget="dashboard-column-visibility"
+                                style={{ anchorName: '--dashboard-column-visibility' }}
+                                aria-label="Select visible columns"
                             >
-                                Refresh
+                                Select columns
                             </button>
-                            <button
-                                className={hasLoadedData ? styles.refreshButton : ''}
-                                type="button"
-                                title="Reload all jobs for the current year from the CRM"
-                                onClick={fetchJobs}
+                            <div
+                                id="dashboard-column-visibility"
+                                className={`${styles.multiSelectOptions} ${styles.columnVisibilityOptions}`}
+                                popover="auto"
+                                style={{ positionAnchor: '--dashboard-column-visibility' }}
                             >
-                                Fetch
-                            </button>
-                            <label className={styles.selectAllLabel}>
-                                Select All
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        checked={allColumnsVisible}
+                                        onChange={(event) => setVisibleColumnKeys(
+                                            event.target.checked
+                                                ? new Set(COLUMNS.map((column) => column.key))
+                                                : new Set(),
+                                        )}
+                                    />
+                                    Show all columns
+                                </label>
+                                {COLUMNS.map((column) => (
+                                    <label key={column.key}>
+                                        <input
+                                            type="checkbox"
+                                            checked={visibleColumnKeys.has(column.key)}
+                                            onChange={() => toggleColumn(column.key)}
+                                        />
+                                        {column.label}
+                                    </label>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                    <div className={styles.filterControls}>
+                        <span className={styles.controlGroupLabel}>Filters</span>
+                        <div className={styles.filterOptions}>
+                            <div className={styles.searchField}>
                                 <input
-                                    ref={selectAllCheckboxRef}
-                                    type="checkbox"
-                                        checked={allVisibleJobsSelected}
-                                        disabled={filteredJobs.length === 0}
-                                    onChange={(event) => setSelectedJobIds(
-                                        event.target.checked
-                                            ? new Set(filteredJobs.map((job) => job.id))
-                                            : new Set(),
-                                    )}
+                                    className={styles.searchInput}
+                                    type="text"
+                                    value={search}
+                                    onChange={(event) => setSearch(event.target.value)}
+                                    placeholder="Search"
+                                    aria-label="Search"
                                 />
+                                {search && (
+                                    <button
+                                        className={styles.clearSearch}
+                                        type="button"
+                                        onClick={() => setSearch('')}
+                                        aria-label="Clear filter"
+                                        title="Clear filter"
+                                    >
+                                        ×
+                                    </button>
+                                )}
+                            </div>
+                            <label className={styles.filterLogicControl}>
+                                <span>Filter logic:</span>
+                                <select
+                                    value={filterLogic}
+                                    onChange={(event) => setFilterLogic(event.target.value)}
+                                    aria-label="Filter logic"
+                                >
+                                    <option value="and">Match all</option>
+                                    <option value="or">Match any</option>
+                                </select>
                             </label>
-                        </>
-                    )}
+                            <button className={styles.clearButton} type="button" onClick={clearFilters} disabled={loading}>
+                                Reset filters
+                            </button>
+                        </div>
+                    </div>
+                    <div className={styles.dataControls}>
+                        <span className={styles.controlGroupLabel}>Data</span>
+                        <div className={styles.dataOptions}>
+                            {loading ? (
+                                <button className={styles.cancelButton} type="button" onClick={cancelLoading}>
+                                    Cancel
+                                </button>
+                            ) : (
+                                <>
+                                    <button
+                                        className={hasLoadedData ? styles.refreshButton : ''}
+                                        type="button"
+                                        title="Reload all jobs for the current year from the CRM"
+                                        onClick={fetchJobs}
+                                    >
+                                        Load
+                                    </button>
+                                    <button
+                                        className={hasLoadedData ? '' : styles.refreshButton}
+                                        type="button"
+                                        title="Update selected jobs from the CRM; use Fetch to reload all current-year sales"
+                                        onClick={() => loadJobs('refresh', selectedJobIds)}
+                                    >
+                                        Refresh
+                                    </button>
+                                    <label className={styles.selectAllLabel}>
+                                        Select all
+                                        <input
+                                            ref={selectAllCheckboxRef}
+                                            type="checkbox"
+                                            checked={allVisibleJobsSelected}
+                                            disabled={filteredJobs.length === 0}
+                                            onChange={(event) => setSelectedJobIds(
+                                                event.target.checked
+                                                    ? new Set(filteredJobs.map((job) => job.id))
+                                                    : new Set(),
+                                            )}
+                                        />
+                                    </label>
+                                </>
+                            )}
+                        </div>
+                    </div>
                 </div>
             </header>
 
@@ -869,7 +1098,7 @@ export default function Dashboard() {
                 aria-labelledby="fetch-confirmation-title"
                 onClose={() => setFetchConfirmationOpen(false)}
             >
-                <h3 id="fetch-confirmation-title">The data has already been fetched, are you sure?</h3>
+                <h3 id="fetch-confirmation-title">The data has already been loaded, are you sure?</h3>
                 <div className={styles.confirmationActions}>
                     <button
                         className={styles.refreshButton}
@@ -908,7 +1137,7 @@ export default function Dashboard() {
                     <table className={styles.table}>
                         <thead>
                             <tr>
-                                {COLUMNS.map((column) => {
+                                {visibleColumns.map((column) => {
                                     const isSorted = sort.column === column.key;
                                     const options = Array.from(new Set(jobs.map((job) => job[column.key]).filter(Boolean)))
                                         .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' }));
@@ -964,6 +1193,162 @@ export default function Dashboard() {
                                                                 end: event.target.value,
                                                             }))}
                                                             aria-label="Date Sold end date"
+                                                        />
+                                                    </label>
+                                                </div>
+                                            ) : column.key === 'installDate' ? (
+                                                <div className={styles.dateRangeFilter}>
+                                                    <select
+                                                        className={styles.datePresenceFilter}
+                                                        value={installDatePresence}
+                                                        onChange={(event) => setInstallDatePresence(event.target.value)}
+                                                        aria-label="Filter estimated install date presence"
+                                                    >
+                                                        <option value="all">All dates</option>
+                                                        <option value="has">Nonempty</option>
+                                                        <option value="none">Empty</option>
+                                                    </select>
+                                                    <label>
+                                                        <span>From</span>
+                                                        <input
+                                                            type="date"
+                                                            value={installDateRange.start}
+                                                            max={installDateRange.end || undefined}
+                                                            onChange={(event) => setInstallDateRange((current) => ({
+                                                                ...current,
+                                                                start: event.target.value,
+                                                            }))}
+                                                            aria-label="Estimated install date start"
+                                                        />
+                                                    </label>
+                                                    <label>
+                                                        <span>To</span>
+                                                        <input
+                                                            type="date"
+                                                            value={installDateRange.end}
+                                                            min={installDateRange.start || undefined}
+                                                            onChange={(event) => setInstallDateRange((current) => ({
+                                                                ...current,
+                                                                end: event.target.value,
+                                                            }))}
+                                                            aria-label="Estimated install date end"
+                                                        />
+                                                    </label>
+                                                </div>
+                                            ) : column.key === 'completionDate' ? (
+                                                <div className={styles.dateRangeFilter}>
+                                                    <select
+                                                        className={styles.datePresenceFilter}
+                                                        value={completionDatePresence}
+                                                        onChange={(event) => setCompletionDatePresence(event.target.value)}
+                                                        aria-label="Filter completion date presence"
+                                                    >
+                                                        <option value="all">All dates</option>
+                                                        <option value="has">Nonempty</option>
+                                                        <option value="none">Empty</option>
+                                                    </select>
+                                                    <label>
+                                                        <span>From</span>
+                                                        <input
+                                                            type="date"
+                                                            value={completionDateRange.start}
+                                                            max={completionDateRange.end || undefined}
+                                                            onChange={(event) => setCompletionDateRange((current) => ({
+                                                                ...current,
+                                                                start: event.target.value,
+                                                            }))}
+                                                            aria-label="Completion date start"
+                                                        />
+                                                    </label>
+                                                    <label>
+                                                        <span>To</span>
+                                                        <input
+                                                            type="date"
+                                                            value={completionDateRange.end}
+                                                            min={completionDateRange.start || undefined}
+                                                            onChange={(event) => setCompletionDateRange((current) => ({
+                                                                ...current,
+                                                                end: event.target.value,
+                                                            }))}
+                                                            aria-label="Completion date end"
+                                                        />
+                                                    </label>
+                                                </div>
+                                            ) : column.key === 'paymentDate' ? (
+                                                <div className={styles.dateRangeFilter}>
+                                                    <select
+                                                        className={styles.datePresenceFilter}
+                                                        value={paymentDatePresence}
+                                                        onChange={(event) => setPaymentDatePresence(event.target.value)}
+                                                        aria-label="Filter estimated payment date presence"
+                                                    >
+                                                        <option value="all">All dates</option>
+                                                        <option value="has">Nonempty</option>
+                                                        <option value="none">Empty</option>
+                                                    </select>
+                                                    <label>
+                                                        <span>From</span>
+                                                        <input
+                                                            type="date"
+                                                            value={paymentDateRange.start}
+                                                            max={paymentDateRange.end || undefined}
+                                                            onChange={(event) => setPaymentDateRange((current) => ({
+                                                                ...current,
+                                                                start: event.target.value,
+                                                            }))}
+                                                            aria-label="Estimated payment date start"
+                                                        />
+                                                    </label>
+                                                    <label>
+                                                        <span>To</span>
+                                                        <input
+                                                            type="date"
+                                                            value={paymentDateRange.end}
+                                                            min={paymentDateRange.start || undefined}
+                                                            onChange={(event) => setPaymentDateRange((current) => ({
+                                                                ...current,
+                                                                end: event.target.value,
+                                                            }))}
+                                                            aria-label="Estimated payment date end"
+                                                        />
+                                                    </label>
+                                                </div>
+                                            ) : column.key === 'accountingPaymentDate' ? (
+                                                <div className={styles.dateRangeFilter}>
+                                                    <select
+                                                        className={styles.datePresenceFilter}
+                                                        value={accountingPaymentDatePresence}
+                                                        onChange={(event) => setAccountingPaymentDatePresence(event.target.value)}
+                                                        aria-label="Filter payment date presence"
+                                                    >
+                                                        <option value="all">All dates</option>
+                                                        <option value="has">Nonempty</option>
+                                                        <option value="none">Empty</option>
+                                                    </select>
+                                                    <label>
+                                                        <span>From</span>
+                                                        <input
+                                                            type="date"
+                                                            value={accountingPaymentDateRange.start}
+                                                            max={accountingPaymentDateRange.end || undefined}
+                                                            onChange={(event) => setAccountingPaymentDateRange((current) => ({
+                                                                ...current,
+                                                                start: event.target.value,
+                                                            }))}
+                                                            aria-label="Payment date start"
+                                                        />
+                                                    </label>
+                                                    <label>
+                                                        <span>To</span>
+                                                        <input
+                                                            type="date"
+                                                            value={accountingPaymentDateRange.end}
+                                                            min={accountingPaymentDateRange.start || undefined}
+                                                            onChange={(event) => setAccountingPaymentDateRange((current) => ({
+                                                                ...current,
+                                                                end: event.target.value,
+                                                            }))}
+                                                            aria-label="Payment date end"
                                                         />
                                                     </label>
                                                 </div>
@@ -1157,7 +1542,7 @@ export default function Dashboard() {
                                         className={rowClasses}
                                         style={getJobRowStyle(job)}
                                     >
-                                        {COLUMNS.map((column) => {
+                                        {visibleColumns.map((column) => {
                                             const cellClasses = [
                                                 column.key === 'amount' || column.key === 'balanceDue' ? styles.amount : '',
                                                 column.key === 'status' && paymentStatusClass ? styles[paymentStatusClass] : '',
