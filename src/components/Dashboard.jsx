@@ -49,6 +49,76 @@ const COLUMNS = [
     { key: 'paymentNotes', label: 'Payment Notes' },
 ];
 
+const DASHBOARD_PREFERENCES_KEY = `dashboard-preferences-${PIPELINE_ID}-v1`;
+const DEFAULT_VISIBLE_COLUMN_KEYS = COLUMNS.map((column) => column.key);
+
+const readDashboardPreferences = () => {
+    try {
+        const serialized = localStorage.getItem(DASHBOARD_PREFERENCES_KEY);
+        if (!serialized) return {};
+
+        const preferences = JSON.parse(serialized);
+        if (!preferences || typeof preferences !== 'object' || Array.isArray(preferences)) return {};
+
+        const validColumnKeys = new Set(DEFAULT_VISIBLE_COLUMN_KEYS);
+        const visibleColumnKeys = Array.isArray(preferences.visibleColumnKeys)
+            ? preferences.visibleColumnKeys.filter((key) => validColumnKeys.has(key))
+            : DEFAULT_VISIBLE_COLUMN_KEYS;
+        const rawColumnFilters = preferences.columnFilters;
+        const columnFilters = {};
+        if (rawColumnFilters && typeof rawColumnFilters === 'object' && !Array.isArray(rawColumnFilters)) {
+            Object.entries(rawColumnFilters).forEach(([key, value]) => {
+                if (!validColumnKeys.has(key)) return;
+                if (value === null || typeof value === 'string') {
+                    columnFilters[key] = value;
+                } else if (Array.isArray(value) && value.every((option) => typeof option === 'string')) {
+                    columnFilters[key] = value;
+                }
+            });
+        }
+        const readRange = (range) => ({
+            start: typeof range?.start === 'string' ? range.start : '',
+            end: typeof range?.end === 'string' ? range.end : '',
+        });
+        const readAmountRange = (range) => ({
+            min: typeof range?.min === 'string' ? range.min : '',
+            max: typeof range?.max === 'string' ? range.max : '',
+        });
+        const readPresence = (value) => ['all', 'has', 'none'].includes(value) ? value : 'all';
+
+        return {
+            visibleColumnKeys,
+            search: typeof preferences.search === 'string' ? preferences.search : '',
+            columnFilters,
+            paymentNotesPresence: readPresence(preferences.paymentNotesPresence),
+            paymentNotesContains: typeof preferences.paymentNotesContains === 'string'
+                ? preferences.paymentNotesContains
+                : '',
+            saleDateRange: readRange(preferences.saleDateRange),
+            installDateRange: readRange(preferences.installDateRange),
+            installDatePresence: readPresence(preferences.installDatePresence),
+            completionDateRange: readRange(preferences.completionDateRange),
+            completionDatePresence: readPresence(preferences.completionDatePresence),
+            paymentDateRange: readRange(preferences.paymentDateRange),
+            paymentDatePresence: readPresence(preferences.paymentDatePresence),
+            accountingPaymentDateRange: readRange(preferences.accountingPaymentDateRange),
+            accountingPaymentDatePresence: readPresence(preferences.accountingPaymentDatePresence),
+            amountRange: readAmountRange(preferences.amountRange),
+            balanceDueRange: readAmountRange(preferences.balanceDueRange),
+            filterLogic: ['and', 'or'].includes(preferences.filterLogic) ? preferences.filterLogic : 'and',
+            selectionFilter: ['all', 'selected'].includes(preferences.selectionFilter)
+                ? preferences.selectionFilter
+                : 'all',
+            selectedJobIds: Array.isArray(preferences.selectedJobIds)
+                ? preferences.selectedJobIds.filter((id) => typeof id === 'string')
+                : [],
+        };
+    } catch (error) {
+        console.error('Unable to read Dashboard preferences:', error);
+        return {};
+    }
+};
+
 const parseCachedJobs = (serialized) => {
     if (!serialized) return [];
     const cached = JSON.parse(serialized);
@@ -72,48 +142,24 @@ const readCachedJobs = () => {
     }
 };
 
-const getCurrentMonth = () => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+const toDateInputValue = (date) => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
 };
 
-const getCurrentYearStartMonth = () => `${new Date().getFullYear()}-01`;
+const getTodayDate = () => toDateInputValue(new Date());
+
+const getYesterdayDate = () => {
+    const today = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yearStart = new Date(today.getFullYear(), 0, 1);
+    return toDateInputValue(yesterday < yearStart ? yearStart : yesterday);
+};
+
 const isCurrentYearDate = (date) => String(date || '').startsWith(`${new Date().getFullYear()}-`);
-
-const getMonthRange = (fromMonth, toMonth) => {
-    const [firstMonth, lastMonth] = fromMonth <= toMonth
-        ? [fromMonth, toMonth]
-        : [toMonth, fromMonth];
-    const [startYear, startMonthNumber] = firstMonth.split('-').map(Number);
-    const [endYear, endMonthNumber] = lastMonth.split('-').map(Number);
-    const start = new Date(startYear, startMonthNumber - 1, 1);
-    const end = new Date(endYear, endMonthNumber, 1);
-    const toDateString = (date) => {
-        const monthValue = String(date.getMonth() + 1).padStart(2, '0');
-        const dayValue = String(date.getDate()).padStart(2, '0');
-        return `${date.getFullYear()}-${monthValue}-${dayValue}`;
-    };
-
-    return { startDate: toDateString(start), endDate: toDateString(end) };
-};
-
-const getMonthsInRange = (fromMonth, toMonth) => {
-    const [firstMonth, lastMonth] = fromMonth <= toMonth
-        ? [fromMonth, toMonth]
-        : [toMonth, fromMonth];
-    const [year, monthNumber] = firstMonth.split('-').map(Number);
-    const [lastYear, lastMonthNumber] = lastMonth.split('-').map(Number);
-    const cursor = new Date(year, monthNumber - 1, 1);
-    const end = new Date(lastYear, lastMonthNumber - 1, 1);
-    const months = [];
-
-    while (cursor <= end) {
-        months.push(`${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`);
-        cursor.setMonth(cursor.getMonth() + 1);
-    }
-
-    return months;
-};
 
 const normalizeFieldName = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -427,6 +473,39 @@ const isIncludedJobRow = (job) => {
     return INCLUDED_MAIN_STATUSES.some((includedStatus) => status.includes(includedStatus));
 };
 
+const JOB_REFRESH_FIELDS = [
+    'region',
+    'saleDate',
+    'salesperson',
+    'customer',
+    'amount',
+    'mainStatus',
+    'status',
+    'installDate',
+    'completionDate',
+    'paymentDate',
+    'accountingPaymentDate',
+    'paymentType',
+    'paymentNotes',
+];
+const JOB_FIELDS_ALLOWING_EMPTY_REFRESH = new Set([
+    'completionDate',
+    'paymentDate',
+    'accountingPaymentDate',
+]);
+
+const mergeRefreshedJob = (previousJob, updatedJob) => ({
+    ...previousJob,
+    ...Object.fromEntries(
+        JOB_REFRESH_FIELDS.map((key) => [
+            key,
+            JOB_FIELDS_ALLOWING_EMPTY_REFRESH.has(key)
+                ? updatedJob[key]
+                : updatedJob[key] || previousJob[key],
+        ]),
+    ),
+});
+
 const getJobRowStyle = (job) => {
     return {
         '--region-hue': REGION_HUES[job.region] ?? REGION_HUES.CC,
@@ -449,48 +528,89 @@ const getPaymentStatusClass = (job) => {
 export default function Dashboard() {
     const [jobs, setJobs] = useState(readCachedJobs);
     const [pipelineItemCount, setPipelineItemCount] = useState(jobs.length || null);
+    const [savedPreferences] = useState(readDashboardPreferences);
     const [mainStatusValues, setMainStatusValues] = useState([]);
-    const [search, setSearch] = useState('');
-    const [columnFilters, setColumnFilters] = useState({});
-    const [paymentNotesPresence, setPaymentNotesPresence] = useState('all');
-    const [paymentNotesContains, setPaymentNotesContains] = useState('');
-    const [saleDateRange, setSaleDateRange] = useState({ start: '', end: '' });
-    const [installDateRange, setInstallDateRange] = useState({ start: '', end: '' });
-    const [installDatePresence, setInstallDatePresence] = useState('all');
-    const [completionDateRange, setCompletionDateRange] = useState({ start: '', end: '' });
-    const [completionDatePresence, setCompletionDatePresence] = useState('all');
-    const [paymentDateRange, setPaymentDateRange] = useState({ start: '', end: '' });
-    const [paymentDatePresence, setPaymentDatePresence] = useState('all');
-    const [accountingPaymentDateRange, setAccountingPaymentDateRange] = useState({ start: '', end: '' });
-    const [accountingPaymentDatePresence, setAccountingPaymentDatePresence] = useState('all');
-    const [amountRange, setAmountRange] = useState({ min: '', max: '' });
-    const [balanceDueRange, setBalanceDueRange] = useState({ min: '', max: '' });
+    const [search, setSearch] = useState(savedPreferences.search || '');
+    const [columnFilters, setColumnFilters] = useState(savedPreferences.columnFilters || {});
+    const [paymentNotesPresence, setPaymentNotesPresence] = useState(savedPreferences.paymentNotesPresence || 'all');
+    const [paymentNotesContains, setPaymentNotesContains] = useState(savedPreferences.paymentNotesContains || '');
+    const [saleDateRange, setSaleDateRange] = useState(savedPreferences.saleDateRange || { start: '', end: '' });
+    const [installDateRange, setInstallDateRange] = useState(savedPreferences.installDateRange || { start: '', end: '' });
+    const [installDatePresence, setInstallDatePresence] = useState(savedPreferences.installDatePresence || 'all');
+    const [completionDateRange, setCompletionDateRange] = useState(savedPreferences.completionDateRange || { start: '', end: '' });
+    const [completionDatePresence, setCompletionDatePresence] = useState(savedPreferences.completionDatePresence || 'all');
+    const [paymentDateRange, setPaymentDateRange] = useState(savedPreferences.paymentDateRange || { start: '', end: '' });
+    const [paymentDatePresence, setPaymentDatePresence] = useState(savedPreferences.paymentDatePresence || 'all');
+    const [accountingPaymentDateRange, setAccountingPaymentDateRange] = useState(
+        savedPreferences.accountingPaymentDateRange || { start: '', end: '' },
+    );
+    const [accountingPaymentDatePresence, setAccountingPaymentDatePresence] = useState(
+        savedPreferences.accountingPaymentDatePresence || 'all',
+    );
+    const [amountRange, setAmountRange] = useState(savedPreferences.amountRange || { min: '', max: '' });
+    const [balanceDueRange, setBalanceDueRange] = useState(savedPreferences.balanceDueRange || { min: '', max: '' });
     const [sort, setSort] = useState({ column: 'saleDate', direction: 'desc' });
-    const [visibleColumnKeys, setVisibleColumnKeys] = useState(() => new Set(COLUMNS.map((column) => column.key)));
-    const [filterLogic, setFilterLogic] = useState('and');
-    const [selectedJobIds, setSelectedJobIds] = useState(() => new Set());
-    const [selectionFilter, setSelectionFilter] = useState('all');
-    const [fetchConfirmationOpen, setFetchConfirmationOpen] = useState(false);
+    const [visibleColumnKeys, setVisibleColumnKeys] = useState(
+        () => new Set(savedPreferences.visibleColumnKeys || DEFAULT_VISIBLE_COLUMN_KEYS),
+    );
+    const [filterLogic, setFilterLogic] = useState(savedPreferences.filterLogic || 'and');
+    const [selectedJobIds, setSelectedJobIds] = useState(() => new Set(savedPreferences.selectedJobIds || []));
+    const [selectionFilter, setSelectionFilter] = useState(savedPreferences.selectionFilter || 'all');
+    const [reloadFromDate, setReloadFromDate] = useState(getYesterdayDate);
     const [loading, setLoading] = useState(false);
     const [loadCancelled, setLoadCancelled] = useState(false);
     const [error, setError] = useState('');
     const activeLoadController = useRef(null);
-    const fetchConfirmationRef = useRef(null);
     const selectAllCheckboxRef = useRef(null);
     const cachedJobsRef = useRef(jobs);
-    const directPipelineItemsCache = useRef(null);
-    const eventItemsByMonthCache = useRef(new Map());
 
     useEffect(() => {
-        const dialog = fetchConfirmationRef.current;
-        if (!dialog) return;
-
-        if (fetchConfirmationOpen && !dialog.open) {
-            dialog.showModal();
-        } else if (!fetchConfirmationOpen && dialog.open) {
-            dialog.close();
+        try {
+            localStorage.setItem(DASHBOARD_PREFERENCES_KEY, JSON.stringify({
+                visibleColumnKeys: Array.from(visibleColumnKeys),
+                search,
+                columnFilters,
+                paymentNotesPresence,
+                paymentNotesContains,
+                saleDateRange,
+                installDateRange,
+                installDatePresence,
+                completionDateRange,
+                completionDatePresence,
+                paymentDateRange,
+                paymentDatePresence,
+                accountingPaymentDateRange,
+                accountingPaymentDatePresence,
+                amountRange,
+                balanceDueRange,
+                filterLogic,
+                selectionFilter,
+                selectedJobIds: Array.from(selectedJobIds),
+            }));
+        } catch (storageError) {
+            console.error('Unable to save Dashboard preferences:', storageError);
         }
-    }, [fetchConfirmationOpen]);
+    }, [
+        visibleColumnKeys,
+        search,
+        columnFilters,
+        paymentNotesPresence,
+        paymentNotesContains,
+        saleDateRange,
+        installDateRange,
+        installDatePresence,
+        completionDateRange,
+        completionDatePresence,
+        paymentDateRange,
+        paymentDatePresence,
+        accountingPaymentDateRange,
+        accountingPaymentDatePresence,
+        amountRange,
+        balanceDueRange,
+        filterLogic,
+        selectionFilter,
+        selectedJobIds,
+    ]);
 
     const storeJobs = useCallback((nextJobs) => {
         cachedJobsRef.current = nextJobs;
@@ -503,11 +623,9 @@ export default function Dashboard() {
         }
     }, []);
 
-    const loadJobs = useCallback(async (
-        mode = 'refresh',
-        selectedIds = new Set(),
-    ) => {
+    const loadJobs = useCallback(async (mode = 'refresh', options = {}) => {
         const cachedJobs = cachedJobsRef.current;
+        const selectedIds = options.selectedIds || new Set();
 
         const controller = new AbortController();
         activeLoadController.current = controller;
@@ -516,6 +634,118 @@ export default function Dashboard() {
         setError('');
 
         try {
+            if (mode === 'incremental') {
+                const currentYearStartDate = `${new Date().getFullYear()}-01-01`;
+                const todayDate = getTodayDate();
+                const [startYear, startMonth, startDay] = (options.startDate || '').split('-').map(Number);
+                const parsedStartDate = new Date(startYear, startMonth - 1, startDay);
+                if (
+                    !/^\d{4}-\d{2}-\d{2}$/.test(options.startDate || '')
+                    || Number.isNaN(parsedStartDate.getTime())
+                    || toDateInputValue(parsedStartDate) !== options.startDate
+                    || options.startDate < currentYearStartDate
+                    || options.startDate > todayDate
+                ) {
+                    throw new Error('Choose a reload start date within the current year and not later than today.');
+                }
+
+                const tomorrow = new Date();
+                tomorrow.setDate(tomorrow.getDate() + 1);
+                const contactRequestErrors = [];
+                const contactItemsCache = new Map();
+                const eventItemsPromise = (async () => {
+                    const eventItems = [];
+                    const endDate = toDateInputValue(tomorrow);
+                    let cursor = new Date(startYear, startMonth - 1, startDay);
+
+                    while (toDateInputValue(cursor) < endDate) {
+                        const nextMonth = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
+                        const chunkEnd = nextMonth < tomorrow ? nextMonth : tomorrow;
+                        eventItems.push(...await getEventPipelinesForDate(
+                            PIPELINE_ID,
+                            toDateInputValue(cursor),
+                            toDateInputValue(chunkEnd),
+                            {
+                                signal: controller.signal,
+                                contactItemsCache,
+                                onContactError: (contactId, contactError) => {
+                                    contactRequestErrors.push({ contactId, message: contactError.message });
+                                },
+                            },
+                        ));
+                        cursor = chunkEnd;
+                    }
+
+                    return eventItems;
+                })();
+                const [directItemsResponse, eventItems] = await Promise.all([
+                    makeRequest(
+                        'GetPipelineItems',
+                        { PipelineId: PIPELINE_ID },
+                        { signal: controller.signal },
+                    ),
+                    eventItemsPromise,
+                ]);
+                if (!Array.isArray(directItemsResponse.Results)) {
+                    throw new Error('CRM response did not include a pipeline item list.');
+                }
+
+                const itemsById = new Map();
+                [...directItemsResponse.Results, ...eventItems].forEach((item, index) => {
+                    const id = getPipelineItemId(item, index);
+                    itemsById.set(id, { ...itemsById.get(id), ...item });
+                });
+                const refreshedJobsById = new Map(
+                    Array.from(itemsById.values())
+                        .filter((item) => isIncludedJob(item)
+                            && isCurrentYearDate(normalizeDate(getFieldText(item, ['Sale Date']))))
+                        .map((item, index) => {
+                            const job = mapSoldJob(item, index);
+                            return [job.pipelineItemId || job.id, job];
+                        }),
+                );
+                const isFullYearReload = options.startDate === currentYearStartDate;
+                const knownJobIds = new Set(cachedJobs.map((job) => job.pipelineItemId || job.id));
+                const refreshedJobs = isFullYearReload
+                    ? Array.from(refreshedJobsById.values())
+                    : cachedJobs.map((job) => {
+                        const jobId = job.pipelineItemId || job.id;
+                        const updatedJob = refreshedJobsById.get(jobId);
+                        return updatedJob ? mergeRefreshedJob(job, updatedJob) : job;
+                    });
+                if (!isFullYearReload) {
+                    refreshedJobsById.forEach((job, jobId) => {
+                        if (!knownJobIds.has(jobId)) {
+                            refreshedJobs.push(job);
+                        }
+                    });
+                }
+
+                const currentYearJobs = refreshedJobs
+                    .filter(isIncludedJobRow)
+                    .filter((job) => isCurrentYearDate(job.saleDate))
+                    .sort((a, b) => b.saleDate.localeCompare(a.saleDate));
+                if (isFullYearReload) {
+                    const currentJobIds = new Set(currentYearJobs.map((job) => job.id));
+                    setSelectedJobIds((current) => new Set(
+                        Array.from(current).filter((jobId) => currentJobIds.has(jobId)),
+                    ));
+                }
+                setPipelineItemCount(itemsById.size);
+                setMainStatusValues(Array.from(new Set(
+                    Array.from(itemsById.values()).map(getStatusName).filter(Boolean),
+                )).sort());
+                storeJobs(currentYearJobs);
+                if (contactRequestErrors.length > 0) {
+                    const firstError = contactRequestErrors[0];
+                    setError(
+                        `${contactRequestErrors.length} CRM contact lookup(s) failed; results may be incomplete. `
+                        + `First failure: ${firstError.contactId}: ${firstError.message}`,
+                    );
+                }
+                return;
+            }
+
             if (mode === 'refresh') {
                 const jobsByContact = new Map();
                 const unrefreshableJobs = [];
@@ -570,18 +800,7 @@ export default function Dashboard() {
                             ContactId: item.ContactId || contactId,
                             contactId,
                         }, index);
-                        updatedJobsById.set(pipelineItemId, {
-                            ...previousJob,
-                            ...Object.fromEntries(
-                                ['region', 'saleDate', 'salesperson', 'customer', 'amount', 'mainStatus', 'status', 'installDate', 'completionDate', 'paymentDate', 'accountingPaymentDate', 'paymentType', 'paymentNotes']
-                                    .map((key) => [
-                                        key,
-                                        key === 'completionDate' || key === 'paymentDate' || key === 'accountingPaymentDate'
-                                            ? updatedJob[key]
-                                            : updatedJob[key] || previousJob[key],
-                                    ]),
-                            ),
-                        });
+                        updatedJobsById.set(pipelineItemId, mergeRefreshedJob(previousJob, updatedJob));
                     });
                 });
 
@@ -600,18 +819,7 @@ export default function Dashboard() {
                         ContactId: item.ContactId || previousJob.contactId,
                         contactId: item.contactId || item.ContactId || previousJob.contactId,
                     }, index);
-                    updatedJobsById.set(pipelineItemId, {
-                        ...previousJob,
-                        ...Object.fromEntries(
-                            ['region', 'saleDate', 'salesperson', 'customer', 'amount', 'mainStatus', 'status', 'installDate', 'completionDate', 'paymentDate', 'accountingPaymentDate', 'paymentType', 'paymentNotes']
-                                .map((key) => [
-                                    key,
-                                    key === 'completionDate' || key === 'paymentDate' || key === 'accountingPaymentDate'
-                                        ? updatedJob[key]
-                                        : updatedJob[key] || previousJob[key],
-                                ]),
-                        ),
-                    });
+                    updatedJobsById.set(pipelineItemId, mergeRefreshedJob(previousJob, updatedJob));
                 });
 
                 const knownJobIds = new Set(cachedJobs.map((job) => job.pipelineItemId || job.id));
@@ -640,79 +848,6 @@ export default function Dashboard() {
                 return;
             }
 
-            const months = getMonthsInRange(getCurrentYearStartMonth(), getCurrentMonth());
-            directPipelineItemsCache.current = null;
-            eventItemsByMonthCache.current.clear();
-
-            const fetchDirectItems = async () => {
-                const response = await makeRequest(
-                    'GetPipelineItems',
-                    { PipelineId: PIPELINE_ID },
-                    { signal: controller.signal },
-                );
-                if (!Array.isArray(response.Results)) {
-                    throw new Error('CRM response did not include a pipeline item list.');
-                }
-                directPipelineItemsCache.current = response.Results;
-                return response.Results;
-            };
-
-            const directItemsPromise = directPipelineItemsCache.current === null
-                ? fetchDirectItems()
-                : Promise.resolve(directPipelineItemsCache.current);
-            const missingMonths = months.filter((month) => !eventItemsByMonthCache.current.has(month));
-            const contactItemsCache = new Map();
-            const contactRequestErrors = [];
-            const fetchMissingEvents = async () => {
-                for (const month of missingMonths) {
-                    const { startDate, endDate } = getMonthRange(month, month);
-                    const eventItems = await getEventPipelinesForDate(
-                        PIPELINE_ID,
-                        startDate,
-                        endDate,
-                        {
-                            signal: controller.signal,
-                            contactItemsCache,
-                            onContactError: (contactId, contactError) => {
-                                contactRequestErrors.push({ contactId, message: contactError.message });
-                            },
-                        },
-                    );
-                    const itemsByMonth = new Map([[month, []]]);
-
-                    eventItems.forEach((item) => {
-                        const itemMonth = normalizeDate(getFieldText(item, ['Appointment Date'])).slice(0, 7);
-                        if (itemsByMonth.has(itemMonth)) itemsByMonth.get(itemMonth).push(item);
-                    });
-
-                    eventItemsByMonthCache.current.set(month, itemsByMonth.get(month));
-                }
-            };
-
-            const [directItems] = await Promise.all([directItemsPromise, fetchMissingEvents()]);
-            const eventItems = months.flatMap((month) => eventItemsByMonthCache.current.get(month) || []);
-            const itemsById = new Map();
-            [...directItems, ...eventItems].forEach((item, index) => {
-                const id = getPipelineItemId(item, index);
-                itemsById.set(id, { ...itemsById.get(id), ...item });
-            });
-            const pipelineItems = Array.from(itemsById.values());
-            setPipelineItemCount(pipelineItems.length);
-            setMainStatusValues(Array.from(new Set(pipelineItems.map(getStatusName).filter(Boolean))).sort());
-            const soldJobs = pipelineItems
-                .filter((item) => isIncludedJob(item)
-                    && isCurrentYearDate(normalizeDate(getFieldText(item, ['Sale Date']))))
-                .map((item, index) => mapSoldJob(item, index))
-                .sort((a, b) => b.saleDate.localeCompare(a.saleDate));
-            setSelectedJobIds(new Set());
-            storeJobs(soldJobs);
-            if (contactRequestErrors.length > 0) {
-                const firstError = contactRequestErrors[0];
-                setError(
-                    `${contactRequestErrors.length} CRM contact lookup(s) failed; results may be incomplete. `
-                    + `First failure: ${firstError.contactId}: ${firstError.message}`,
-                );
-            }
         } catch (loadError) {
             if (controller.signal.aborted) {
                 setLoadCancelled(true);
@@ -946,15 +1081,6 @@ export default function Dashboard() {
         activeLoadController.current?.abort();
     };
     const hasLoadedData = jobs.length > 0 || pipelineItemCount !== null;
-    const fetchJobs = () => {
-        if (hasLoadedData) {
-            setFetchConfirmationOpen(true);
-            return;
-        }
-
-        loadJobs('search');
-    };
-
     return (
         <section className={styles.container} aria-labelledby="dashboard-title">
             <header className={styles.header}>
@@ -1047,78 +1173,72 @@ export default function Dashboard() {
                         </div>
                     </div>
                     <div className={styles.dataControls}>
-                        <span className={styles.controlGroupLabel}>Data</span>
-                        <div className={styles.dataOptions}>
-                            {loading ? (
-                                <button className={styles.cancelButton} type="button" onClick={cancelLoading}>
-                                    Cancel
-                                </button>
-                            ) : (
-                                <>
-                                    <button
-                                        className={hasLoadedData ? styles.refreshButton : ''}
-                                        type="button"
-                                        title="Reload all jobs for the current year from the CRM"
-                                        onClick={fetchJobs}
-                                    >
-                                        Load
-                                    </button>
-                                    <button
-                                        className={hasLoadedData ? '' : styles.refreshButton}
-                                        type="button"
-                                        title="Update selected jobs from the CRM; use Fetch to reload all current-year sales"
-                                        onClick={() => loadJobs('refresh', selectedJobIds)}
-                                    >
-                                        Refresh
-                                    </button>
-                                    <label className={styles.selectAllLabel}>
-                                        Select all
-                                        <input
-                                            ref={selectAllCheckboxRef}
-                                            type="checkbox"
-                                            checked={allVisibleJobsSelected}
-                                            disabled={filteredJobs.length === 0}
-                                            onChange={(event) => setSelectedJobIds(
-                                                event.target.checked
-                                                    ? new Set(filteredJobs.map((job) => job.id))
-                                                    : new Set(),
-                                            )}
-                                        />
-                                    </label>
-                                </>
+                        <div className={styles.dataActionGroups}>
+                            <div className={styles.dataActionGroup}>
+                                <span className={styles.controlGroupLabel}>Load</span>
+                                <div className={styles.dataOptions}>
+                                    {loading ? (
+                                        <button className={styles.cancelButton} type="button" onClick={cancelLoading}>
+                                            Cancel
+                                        </button>
+                                    ) : (
+                                        <>
+                                            <label className={styles.reloadFromControl}>
+                                                <input
+                                                    type="date"
+                                                    value={reloadFromDate}
+                                                    min={`${new Date().getFullYear()}-01-01`}
+                                                    max={getTodayDate()}
+                                                    onChange={(event) => setReloadFromDate(event.target.value)}
+                                                    aria-label="Reload pipelines since date"
+                                                />
+                                            </label>
+                                            <button
+                                                className={hasLoadedData ? styles.refreshButton : ''}
+                                                type="button"
+                                                disabled={!reloadFromDate}
+                                                title="Load pipeline data from the selected appointment date onward; choose January 1 for the full year"
+                                                onClick={() => loadJobs('incremental', { startDate: reloadFromDate })}
+                                            >
+                                                Load
+                                            </button>
+                                        </>
+                                    )}
+                                </div>
+                            </div>
+                            {!loading && (
+                                <div className={styles.dataActionGroup}>
+                                    <span className={styles.controlGroupLabel}>Refresh</span>
+                                    <div className={styles.dataOptions}>
+                                        <button
+                                            className={hasLoadedData ? '' : styles.refreshButton}
+                                            type="button"
+                                            title="Update selected jobs from the CRM"
+                                            onClick={() => loadJobs('refresh', { selectedIds: selectedJobIds })}
+                                        >
+                                            Refresh
+                                        </button>
+                                        <label className={styles.selectAllLabel}>
+                                            Select all
+                                            <input
+                                                ref={selectAllCheckboxRef}
+                                                type="checkbox"
+                                                checked={allVisibleJobsSelected}
+                                                disabled={filteredJobs.length === 0}
+                                                onChange={(event) => setSelectedJobIds(
+                                                    event.target.checked
+                                                        ? new Set(filteredJobs.map((job) => job.id))
+                                                        : new Set(),
+                                                )}
+                                            />
+                                        </label>
+                                    </div>
+                                </div>
                             )}
                         </div>
                     </div>
                 </div>
             </header>
-
-            <dialog
-                ref={fetchConfirmationRef}
-                className={styles.fetchConfirmationDialog}
-                aria-labelledby="fetch-confirmation-title"
-                onClose={() => setFetchConfirmationOpen(false)}
-            >
-                <h3 id="fetch-confirmation-title">The data has already been loaded, are you sure?</h3>
-                <div className={styles.confirmationActions}>
-                    <button
-                        className={styles.refreshButton}
-                        type="button"
-                        autoFocus
-                        onClick={() => setFetchConfirmationOpen(false)}
-                    >
-                        No
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setFetchConfirmationOpen(false);
-                            loadJobs('search');
-                        }}
-                    >
-                        Yes
-                    </button>
-                </div>
-            </dialog>
 
             {error && <div className={styles.error} role="alert">Error: {error}</div>}
             {loadCancelled && <div className={styles.message}>Loading cancelled. Search or Refresh to try again.</div>}
@@ -1128,7 +1248,7 @@ export default function Dashboard() {
                     {pipelineItemCount === 0
                         ? 'The CRM returned no pipeline items.'
                         : pipelineItemCount === null
-                            ? 'Click Search to load jobs.'
+                            ? 'Click Load to load jobs.'
                             : `Loaded ${pipelineItemCount} CRM pipeline items, but none had a main Status containing "Sale Won" or "Cancelled". Status values returned: ${mainStatusValues.join(' | ') || 'none readable'}.`}
                 </div>
             )}

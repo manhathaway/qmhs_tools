@@ -42,12 +42,14 @@
 }
 
 .controls {
+    --control-group-column-gap: 56px;
+    --control-group-row-gap: 18px;
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: flex-start;
-    column-gap: 56px;
-    row-gap: 18px;
+    column-gap: var(--control-group-column-gap);
+    row-gap: var(--control-group-row-gap);
 }
 
 .columnGroup,
@@ -95,6 +97,39 @@
 
 .dataControls {
     margin-left: auto;
+}
+
+.dataActionGroups {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    column-gap: var(--control-group-column-gap);
+    row-gap: var(--control-group-row-gap);
+}
+
+.dataActionGroup {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 7px;
+}
+
+.reloadFromControl {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: #4d647c;
+    font-size: 12px;
+}
+
+.reloadFromControl input {
+    height: 34px;
+    padding: 0 8px;
+    border: 1px solid #c4ced9;
+    border-radius: 6px;
+    background: #fff;
+    color: #2d3f53;
+    font-size: 12px;
 }
 
 .searchField {
@@ -217,55 +252,6 @@
 
 .controls .cancelButton:hover {
     background: #ffe2e2;
-}
-
-.fetchConfirmationDialog {
-    position: fixed;
-    inset: 0;
-    height: fit-content;
-    margin: auto;
-    width: min(420px, calc(100vw - 32px));
-    padding: 20px;
-    border: 1px solid #bac8d6;
-    border-radius: 8px;
-    color: #2d3f53;
-    box-shadow: 0 8px 28px rgb(25 44 64 / 25%);
-}
-
-.fetchConfirmationDialog::backdrop {
-    background: rgb(24 39 55 / 45%);
-}
-
-.fetchConfirmationDialog h3 {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 600;
-    text-align: center;
-}
-
-.confirmationActions {
-    display: flex;
-    justify-content: center;
-    gap: 8px;
-    margin-top: 20px;
-}
-
-.confirmationActions button {
-    height: 34px;
-    padding: 0 14px;
-    border: 1px solid #2f6fa9;
-    border-radius: 6px;
-    background: #3f83c1;
-    color: #fff;
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 600;
-}
-
-.confirmationActions .refreshButton {
-    border-color: #9aafc3;
-    background: #f4f8fc;
-    color: #3c5269;
 }
 
 .tableWrapper {
